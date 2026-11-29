@@ -1,11 +1,6 @@
 import { z } from "zod";
-import { checkAiRateLimit, runExplainImpact } from "@/server/aiAssistant";
-import {
-  apiJson,
-  getClientIp,
-  handleRouteError,
-  HouseholdProfileInputSchema,
-} from "@/server/http";
+import { runExplainImpact } from "@/server/aiAssistant";
+import { apiJson, HouseholdProfileInputSchema, withAiRateLimit } from "@/server/http";
 
 const BodySchema = z.object({
   city: z.string().min(1).max(100),
@@ -32,21 +27,8 @@ const BodySchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const ip = getClientIp(request);
-  const rate = checkAiRateLimit(ip);
-  if (!rate.allowed) {
-    return apiJson(
-      { detail: `AI endpoint rate limit exceeded. Please retry in ${rate.retryAfter} seconds.` },
-      429,
-      { "Retry-After": String(rate.retryAfter) },
-    );
-  }
-
-  try {
+  return withAiRateLimit(request, async () => {
     const body = BodySchema.parse(await request.json());
-    const res = await runExplainImpact(body);
-    return apiJson(res);
-  } catch (err) {
-    return handleRouteError(err);
-  }
+    return apiJson(await runExplainImpact(body));
+  });
 }

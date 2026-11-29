@@ -19,6 +19,7 @@ import {
   Wind,
   X,
 } from "lucide-react";
+import { AqiSeverityBadge } from "@/components/AqiSeverityBadge";
 import { LocationPicker } from "@/components/LocationPicker";
 import { ProfileOnboardingModal } from "@/components/ProfileOnboardingModal";
 import { usePranaAir } from "@/hooks/usePranaAir";
@@ -248,11 +249,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <span className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                     {airQuality?.primary_aqi.value ?? "—"}
                   </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${severityStyle.badgeBg} ${severityStyle.badgeText}`}
-                  >
-                    {airQuality?.primary_aqi.category ?? (aqLoading ? "Fetching..." : "Unavailable")}
-                  </span>
+                  <AqiSeverityBadge
+                    compact
+                    level={airQuality?.primary_aqi.severity_level ?? "unknown"}
+                    label={airQuality?.primary_aqi.category ?? (aqLoading ? "Fetching..." : "Unavailable")}
+                  />
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-700 dark:text-slate-300">
                   {systemStatus?.ai.gemini_configured

@@ -2,9 +2,7 @@
 
 import React from "react";
 import {
-  AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   Clock,
   CloudSun,
   Home,
@@ -13,6 +11,7 @@ import {
   ShieldAlert,
   TrainFront,
 } from "lucide-react";
+import { AqiSeverityBadge } from "@/components/AqiSeverityBadge";
 import { CardSkeleton, ErrorBanner } from "@/components/StateFeedback";
 import { usePranaAir } from "@/hooks/usePranaAir";
 import { COMMUTE_LABELS, getSeverityStyle, PROFILE_LABELS } from "@/lib/aqiStyles";
@@ -82,17 +81,10 @@ export function OverviewView() {
                   <span className="text-5xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
                     {airQuality.primary_aqi.value ?? "N/A"}
                   </span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${style.badgeBg} ${style.badgeText}`}
-                  >
-                    {airQuality.primary_aqi.severity_level === "good" ||
-                    airQuality.primary_aqi.severity_level === "moderate" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {airQuality.primary_aqi.category}
-                  </span>
+                  <AqiSeverityBadge
+                    level={airQuality.primary_aqi.severity_level}
+                    label={airQuality.primary_aqi.category}
+                  />
                 </div>
               </div>
 

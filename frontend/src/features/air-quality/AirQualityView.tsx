@@ -11,8 +11,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AqiSeverityBadge } from "@/components/AqiSeverityBadge";
 import { ChartContainer } from "@/components/ChartContainer";
 import { CardSkeleton, ErrorBanner } from "@/components/StateFeedback";
+import { PollutantGrid } from "@/features/air-quality/PollutantGrid";
 import { usePranaAir } from "@/hooks/usePranaAir";
 import { getSeverityStyle } from "@/lib/aqiStyles";
 
@@ -29,27 +31,28 @@ export function AirQualityView() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            Live Air Quality & Forecasts — {airQuality.location.name}
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Provider: {airQuality.source.provider_name} • Observation: {airQuality.source.observation_time_local} ({airQuality.source.timezone}) • Fetched UTC: {airQuality.source.fetched_at_utc}
-          </p>
-        </div>
+      <div>
+        <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+          Live Air Quality &amp; Forecasts — {airQuality.location.name}
+        </h1>
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Provider: {airQuality.source.provider_name} • Observation: {airQuality.source.observation_time_local} (
+          {airQuality.source.timezone}) • Fetched UTC: {airQuality.source.fetched_at_utc}
+        </p>
       </div>
 
-      {/* Explicit AQI Standard Cards (Never confused with raw μg/m³) */}
+      {/* Explicit AQI Standard Cards */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className={`rounded-2xl border p-5 ${primaryStyle.border} bg-white dark:bg-slate-900`}>
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
               {airQuality.primary_aqi.standard} (Scale: {airQuality.primary_aqi.scale_range})
             </span>
-            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${primaryStyle.badgeBg} ${primaryStyle.badgeText}`}>
-              {airQuality.primary_aqi.category}
-            </span>
+            <AqiSeverityBadge
+              compact
+              level={airQuality.primary_aqi.severity_level}
+              label={airQuality.primary_aqi.category}
+            />
           </div>
           <p className="mt-2 text-4xl font-bold tabular-nums text-slate-900 dark:text-white">
             {airQuality.primary_aqi.value ?? "Unavailable"}
@@ -61,13 +64,15 @@ export function AirQualityView() {
 
         {airQuality.secondary_aqi && (
           <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                 {airQuality.secondary_aqi.standard} (Scale: {airQuality.secondary_aqi.scale_range})
               </span>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {airQuality.secondary_aqi.category}
-              </span>
+              <AqiSeverityBadge
+                compact
+                level={airQuality.secondary_aqi.severity_level}
+                label={airQuality.secondary_aqi.category}
+              />
             </div>
             <p className="mt-2 text-4xl font-bold tabular-nums text-slate-900 dark:text-white">
               {airQuality.secondary_aqi.value ?? "Unavailable"}
@@ -79,62 +84,16 @@ export function AirQualityView() {
         )}
       </div>
 
-      {/* Pollutant Concentration Grid */}
-      <section aria-label="Pollutant concentrations">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Measured / Modelled Pollutant Concentrations (Distinct from AQI)
-          </h2>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            Benchmarks: WHO 2021 24h Guideline & India CPCB 24h NAAQS
-          </span>
-        </div>
+      <PollutantGrid pollutants={airQuality.pollutants} />
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {airQuality.pollutants.map((pollutant) => (
-            <div
-              key={pollutant.code}
-              className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                  {pollutant.name}
-                </span>
-                {pollutant.exceeds_cpcb_standard && (
-                  <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800 dark:bg-rose-950 dark:text-rose-200">
-                    Above CPCB
-                  </span>
-                )}
-              </div>
-              <div className="mt-2 flex items-baseline gap-1.5">
-                <span className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                  {pollutant.value !== null ? pollutant.value : "Unavailable"}
-                </span>
-                {pollutant.value !== null && (
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{pollutant.unit}</span>
-                )}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-                {pollutant.who_24h_guideline !== null && (
-                  <span>WHO 24h: {pollutant.who_24h_guideline} {pollutant.unit}</span>
-                )}
-                {pollutant.cpcb_24h_standard !== null && (
-                  <span>CPCB: {pollutant.cpcb_24h_standard} {pollutant.unit}</span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Hourly Trend Chart: Past Observations vs Future Forecast */}
+      {/* Hourly Trend Chart */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               Hourly Air Quality Trend (Observed Past 12h vs Forecast Next 36h)
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
               Dashed vertical boundary separates past/current model hours from upcoming forecasts.
             </p>
           </div>
@@ -149,11 +108,12 @@ export function AirQualityView() {
               <button
                 key={key}
                 type="button"
+                aria-pressed={chartMetric === key}
                 onClick={() => setChartMetric(key)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                   chartMetric === key
                     ? "bg-emerald-600 text-white"
-                    : "border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    : "border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 }`}
               >
                 {label}
@@ -229,11 +189,11 @@ export function AirQualityView() {
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{day.day_label}</h3>
-                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                   Max US AQI: {day.max_us_aqi ?? "N/A"}
                 </span>
               </div>
-              <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+              <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
                 PM2.5 range: {day.min_pm2_5 ?? "—"} to {day.max_pm2_5 ?? "—"} μg/m³ (avg {day.avg_pm2_5 ?? "—"})
               </p>
               {day.best_window && (
