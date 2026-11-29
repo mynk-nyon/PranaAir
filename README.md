@@ -201,5 +201,10 @@ cd frontend && npx tsc --noEmit && npm run lint && npm run build
 
 ## 18. Deployment Instructions
 
-- **Backend (Google Cloud Run):** Containerize `backend/` with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, configure `GEMINI_API_KEY` and `CORS_ORIGINS` via Secret Manager / Cloud Run env vars.
-- **Frontend (Vercel / Netlify):** Deploy `frontend/` with root directory `frontend`, build command `npm run build`, and environment variable `NEXT_PUBLIC_API_BASE_URL` pointing to the deployed FastAPI HTTPS URL.
+- **Netlify (All-in-One Standalone Deployment — Recommended for Single-Host):**
+  - `netlify.toml` is preconfigured at the repository root (`base = "frontend"`, `command = "npm run build"`, `publish = ".next"`).
+  - When `NEXT_PUBLIC_API_BASE_URL` is unset, the frontend automatically uses same-origin Next.js App Router Route Handlers (`frontend/src/app/api/*`) backed by `frontend/src/server/*` on Netlify Functions—so the full app works on Netlify alone with zero external backend required.
+  - Optional: add `GEMINI_API_KEY` in Netlify Site Settings → Environment Variables to enable server-side Google Gemini responses.
+- **Split Deployment (FastAPI + Frontend):**
+  - **Backend (Google Cloud Run / Render):** Containerize or run `backend/` with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, setting `GEMINI_API_KEY` and `CORS_ORIGINS`.
+  - **Frontend (Netlify / Vercel):** Set `NEXT_PUBLIC_API_BASE_URL` to your deployed FastAPI HTTPS URL.
