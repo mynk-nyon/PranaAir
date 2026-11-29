@@ -162,7 +162,20 @@ export function AirQualityView() {
           </div>
         </div>
 
-        <ChartContainer ariaLabel={`Hourly ${chartMetric} trend chart for ${airQuality.location.city}`}>
+        <ChartContainer
+          ariaLabel={`Hourly ${chartMetric} trend chart for ${airQuality.location.city}`}
+          accessibleTable={{
+            caption: `Hourly ${chartMetric} readings and forecasts for ${airQuality.location.city}`,
+            headers: ["Time", "Type", "PM2.5 (μg/m³)", "PM10 (μg/m³)", "US EPA AQI"],
+            rows: airQuality.hourly_trend.slice(0, 24).map((pt) => [
+              pt.hour_label,
+              pt.is_forecast ? "Forecast" : "Observed/Current",
+              pt.pm2_5 !== null ? pt.pm2_5.toFixed(1) : "Unavailable",
+              pt.pm10 !== null ? pt.pm10.toFixed(1) : "Unavailable",
+              pt.us_aqi ?? "Unavailable",
+            ]),
+          }}
+        >
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={airQuality.hourly_trend} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
               <defs>

@@ -64,6 +64,8 @@ const OpenMeteoPayloadSchema = z.object({
     }),
 });
 
+type OpenMeteoPayload = z.infer<typeof OpenMeteoPayloadSchema>;
+
 const GeocodingSchema = z.object({
   results: z
     .array(
@@ -82,7 +84,7 @@ const GeocodingSchema = z.object({
 
 const POLLUTANT_META: Record<
   PollutantReading["code"],
-  { name: string; who: number; cpcb: number; apiKey: keyof z.infer<typeof OpenMeteoPayloadSchema>["current"] }
+  { name: string; who: number; cpcb: number; apiKey: keyof OpenMeteoPayload["current"] }
 > = {
   pm2_5: { name: "Fine Particulate Matter (PM2.5)", who: 15, cpcb: 60, apiKey: "pm2_5" },
   pm10: { name: "Coarse Particulate Matter (PM10)", who: 45, cpcb: 100, apiKey: "pm10" },
@@ -92,7 +94,9 @@ const POLLUTANT_META: Record<
   co: { name: "Carbon Monoxide (CO)", who: 4000, cpcb: 2000, apiKey: "carbon_monoxide" },
 };
 
-const US_AQI_BANDS: Array<[number, string, SeverityLevel, string, string]> = [
+type AqiBand = [number, string, SeverityLevel, string, string];
+
+const US_AQI_BANDS: AqiBand[] = [
   [50, "Good", "good", "Minimal risk for most individuals; normal outdoor activity and cross-ventilation are appropriate.", "emerald"],
   [100, "Moderate", "moderate", "Acceptable air quality; unusually sensitive individuals should watch for mild respiratory irritation.", "teal"],
   [150, "Unhealthy for Sensitive Groups", "sensitive", "Children, senior citizens, and people with asthma or heart conditions should shorten vigorous outdoor exertion.", "amber"],
@@ -101,7 +105,7 @@ const US_AQI_BANDS: Array<[number, string, SeverityLevel, string, string]> = [
   [500, "Hazardous", "hazardous", "Severe air pollution emergency: avoid non-essential outdoor exposure, seal drafts, and run continuous indoor air purification.", "purple"],
 ];
 
-const EAQI_BANDS: Array<[number, string, SeverityLevel, string, string]> = [
+const EAQI_BANDS: AqiBand[] = [
   [20, "Good", "good", "Low background pollution under the European Air Quality Index.", "emerald"],
   [40, "Fair", "moderate", "Generally acceptable air quality; low risk for the general public.", "teal"],
   [60, "Moderate", "sensitive", "Moderate pollution; sensitive groups should monitor prolonged outdoor exertion.", "amber"],
@@ -110,25 +114,31 @@ const EAQI_BANDS: Array<[number, string, SeverityLevel, string, string]> = [
   [500, "Extremely Poor", "hazardous", "Extremely poor air quality; stay indoors with filtration where possible and wear a tight-fitting N95 outdoors.", "purple"],
 ];
 
-function classifyUsAqi(value: number | null | undefined): AQIIndexReading {
+function classifyFromBands(
+  value: number | null | undefined,
+  standard: AQIIndexReading["standard"],
+  scaleRange: string,
+  bands: AqiBand[],
+  overflowCategory: string,
+): AQIIndexReading {
   if (value === null || value === undefined) {
     return {
-      standard: "US EPA AQI",
-      scale_range: "0–500",
+      standard,
+      scale_range: scaleRange,
       value: null,
       category: "Unavailable",
       severity_level: "unknown",
-      health_implication: "US EPA AQI was not returned by the upstream provider for this timestamp.",
+      health_implication: `${standard} was not returned by the upstream provider for this timestamp.`,
       color_token: "slate",
       status: "unavailable",
     };
   }
   const rounded = Math.round(value);
-  for (const [upper, category, severity, implication, color] of US_AQI_BANDS) {
+  for (const [upper, category, severity, implication, color] of bands) {
     if (rounded <= upper) {
       return {
-        standard: "US EPA AQI",
-        scale_range: "0–500",
+        standard,
+        scale_range: scaleRange,
         value: rounded,
         category,
         severity_level: severity,
@@ -139,52 +149,12 @@ function classifyUsAqi(value: number | null | undefined): AQIIndexReading {
     }
   }
   return {
-    standard: "US EPA AQI",
-    scale_range: "0–500",
+    standard,
+    scale_range: scaleRange,
     value: rounded,
-    category: "Hazardous (Beyond 500)",
+    category: overflowCategory,
     severity_level: "hazardous",
-    health_implication: US_AQI_BANDS[US_AQI_BANDS.length - 1][3],
-    color_token: "purple",
-    status: "available",
-  };
-}
-
-function classifyEuropeanAqi(value: number | null | undefined): AQIIndexReading {
-  if (value === null || value === undefined) {
-    return {
-      standard: "European AQI (EAQI)",
-      scale_range: "0–100+ (6-band scale)",
-      value: null,
-      category: "Unavailable",
-      severity_level: "unknown",
-      health_implication: "European AQI was not returned by the upstream provider for this timestamp.",
-      color_token: "slate",
-      status: "unavailable",
-    };
-  }
-  const rounded = Math.round(value);
-  for (const [upper, category, severity, implication, color] of EAQI_BANDS) {
-    if (rounded <= upper) {
-      return {
-        standard: "European AQI (EAQI)",
-        scale_range: "0–100+ (6-band scale)",
-        value: rounded,
-        category,
-        severity_level: severity,
-        health_implication: implication,
-        color_token: color,
-        status: "available",
-      };
-    }
-  }
-  return {
-    standard: "European AQI (EAQI)",
-    scale_range: "0–100+ (6-band scale)",
-    value: rounded,
-    category: "Extremely Poor",
-    severity_level: "hazardous",
-    health_implication: EAQI_BANDS[EAQI_BANDS.length - 1][3],
+    health_implication: bands[bands.length - 1][3],
     color_token: "purple",
     status: "available",
   };
@@ -209,11 +179,7 @@ function findWindowSummary(upcoming: HourlyPoint[], findLowest: boolean): string
   for (let i = 0; i <= candidates.length - 3; i += 1) {
     const win = candidates.slice(i, i + 3);
     const avg = win.reduce((acc, p) => acc + (p.pm2_5 ?? 0), 0) / 3;
-    if (
-      bestScore === null ||
-      (findLowest && avg < bestScore) ||
-      (!findLowest && avg > bestScore)
-    ) {
+    if (bestScore === null || (findLowest ? avg < bestScore : avg > bestScore)) {
       bestScore = avg;
       bestSlice = win;
     }
@@ -227,55 +193,114 @@ function findWindowSummary(upcoming: HourlyPoint[], findLowest: boolean): string
 function summarizeDailyForecasts(points: HourlyPoint[]): DailyForecastSummary[] {
   const grouped = new Map<string, HourlyPoint[]>();
   for (const pt of points) {
-    if (pt.is_forecast && pt.timestamp.includes("T")) {
-      const dateStr = pt.timestamp.split("T")[0];
-      const arr = grouped.get(dateStr) ?? [];
-      arr.push(pt);
-      grouped.set(dateStr, arr);
-    }
+    if (!pt.is_forecast || !pt.timestamp.includes("T")) continue;
+    const dateStr = pt.timestamp.split("T")[0];
+    const arr = grouped.get(dateStr) ?? [];
+    arr.push(pt);
+    grouped.set(dateStr, arr);
   }
 
-  const summaries: DailyForecastSummary[] = [];
-  for (const dateStr of Array.from(grouped.keys()).sort().slice(0, 3)) {
-    const pts = grouped.get(dateStr) ?? [];
-    const pmVals = pts.map((p) => p.pm2_5).filter((v): v is number => v !== null);
-    const aqiVals = pts.map((p) => p.us_aqi).filter((v): v is number => v !== null);
+  return Array.from(grouped.keys())
+    .sort()
+    .slice(0, 3)
+    .map((dateStr) => {
+      const pts = grouped.get(dateStr) ?? [];
+      const pmVals = pts.map((p) => p.pm2_5).filter((v): v is number => v !== null);
+      const aqiVals = pts.map((p) => p.us_aqi).filter((v): v is number => v !== null);
+      const maxAqi = aqiVals.length ? Math.round(Math.max(...aqiVals)) : null;
 
-    const avgPm = pmVals.length ? Math.round((pmVals.reduce((a, b) => a + b, 0) / pmVals.length) * 10) / 10 : null;
-    const maxPm = pmVals.length ? Math.round(Math.max(...pmVals) * 10) / 10 : null;
-    const minPm = pmVals.length ? Math.round(Math.min(...pmVals) * 10) / 10 : null;
-    const maxAqi = aqiVals.length ? Math.round(Math.max(...aqiVals)) : null;
+      let advisory = "Severe smog forecast; minimize outdoor exposure, use N95 masks, and run indoor filtration.";
+      if (maxAqi === null) advisory = "Forecast AQI unavailable for this day; check hourly PM2.5 readings.";
+      else if (maxAqi <= 100) advisory = "Generally manageable air quality; outdoor routines viable during cleanest window.";
+      else if (maxAqi <= 150) advisory = "Sensitive groups should schedule outdoor errands inside the cleanest midday window.";
+      else if (maxAqi <= 200) advisory = "Unhealthy peak hours expected; shift workouts indoors and prefer enclosed transit.";
 
-    let advisory = "Severe smog forecast; minimize outdoor exposure, use N95 masks, and run indoor filtration.";
-    if (maxAqi === null) {
-      advisory = "Forecast AQI unavailable for this day; check hourly PM2.5 readings.";
-    } else if (maxAqi <= 100) {
-      advisory = "Generally manageable air quality; outdoor routines viable during cleanest window.";
-    } else if (maxAqi <= 150) {
-      advisory = "Sensitive groups should schedule outdoor errands inside the cleanest midday window.";
-    } else if (maxAqi <= 200) {
-      advisory = "Unhealthy peak hours expected; shift workouts indoors and prefer enclosed transit.";
-    }
+      const dt = new Date(`${dateStr}T00:00:00Z`);
+      const dayLabel = Number.isNaN(dt.getTime())
+        ? dateStr
+        : dt.toLocaleDateString("en-US", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
 
-    const dt = new Date(`${dateStr}T00:00:00Z`);
-    const dayLabel = Number.isNaN(dt.getTime())
-      ? dateStr
-      : dt.toLocaleDateString("en-US", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
-
-    summaries.push({
-      date: dateStr,
-      day_label: dayLabel,
-      avg_pm2_5: avgPm,
-      max_pm2_5: maxPm,
-      min_pm2_5: minPm,
-      max_us_aqi: maxAqi,
-      best_window: findWindowSummary(pts, true),
-      advisory,
+      return {
+        date: dateStr,
+        day_label: dayLabel,
+        avg_pm2_5: pmVals.length ? Math.round((pmVals.reduce((a, b) => a + b, 0) / pmVals.length) * 10) / 10 : null,
+        max_pm2_5: pmVals.length ? Math.round(Math.max(...pmVals) * 10) / 10 : null,
+        min_pm2_5: pmVals.length ? Math.round(Math.min(...pmVals) * 10) / 10 : null,
+        max_us_aqi: maxAqi,
+        best_window: findWindowSummary(pts, true),
+        advisory,
+      };
     });
-  }
-  return summaries;
 }
 
+function transformOpenMeteoPayload(payload: OpenMeteoPayload, location: LocationInfo): AirQualitySnapshot {
+  const { current, current_units: units, hourly } = payload;
+
+  const pollutants: PollutantReading[] = (Object.keys(POLLUTANT_META) as Array<PollutantReading["code"]>).map(
+    (code) => {
+      const meta = POLLUTANT_META[code];
+      const rawVal = current[meta.apiKey];
+      const numVal = typeof rawVal === "number" ? Math.round(rawVal * 10) / 10 : null;
+      return {
+        code,
+        name: meta.name,
+        value: numVal,
+        unit: units[String(meta.apiKey)] ?? "μg/m³",
+        status: numVal !== null ? "available" : "unavailable",
+        who_24h_guideline: meta.who,
+        cpcb_24h_standard: meta.cpcb,
+        exceeds_who_guideline: numVal !== null ? numVal > meta.who : null,
+        exceeds_cpcb_standard: numVal !== null ? numVal > meta.cpcb : null,
+      };
+    },
+  );
+
+  const usAqi = classifyFromBands(current.us_aqi, "US EPA AQI", "0–500", US_AQI_BANDS, "Hazardous (Beyond 500)");
+  const eaqi = classifyFromBands(current.european_aqi, "European AQI (EAQI)", "0–100+ (6-band scale)", EAQI_BANDS, "Extremely Poor");
+  const primaryAqi = usAqi.status === "available" ? usAqi : eaqi;
+
+  const allHourly: HourlyPoint[] = hourly.time.map((ts, idx) => ({
+    timestamp: ts,
+    hour_label: formatHourLabel(ts),
+    is_forecast: ts > current.time,
+    pm2_5: hourly.pm2_5[idx] ?? null,
+    pm10: hourly.pm10[idx] ?? null,
+    no2: hourly.nitrogen_dioxide[idx] ?? null,
+    o3: hourly.ozone[idx] ?? null,
+    us_aqi: typeof hourly.us_aqi[idx] === "number" ? Math.round(hourly.us_aqi[idx]) : null,
+    european_aqi: typeof hourly.european_aqi[idx] === "number" ? Math.round(hourly.european_aqi[idx]) : null,
+  }));
+
+  const pastOrCurrent = allHourly.filter((p) => !p.is_forecast).slice(-12);
+  const upcoming = allHourly.filter((p) => p.is_forecast).slice(0, 36);
+
+  return {
+    location,
+    source: {
+      provider_name: "Open-Meteo Air Quality API",
+      model_or_network: "CAMS Global & Regional Atmospheric Composition Model",
+      observation_type: "modelled_hourly_current",
+      fetched_at_utc: new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00"),
+      observation_time_local: current.time,
+      timezone: payload.timezone,
+      documentation_url: "https://open-meteo.com/en/docs/air-quality-api",
+    },
+    primary_aqi: primaryAqi,
+    secondary_aqi: primaryAqi.standard === "US EPA AQI" ? eaqi : null,
+    pollutants,
+    hourly_trend: [...pastOrCurrent, ...upcoming],
+    daily_forecasts: summarizeDailyForecasts(allHourly),
+    cleanest_upcoming_window: findWindowSummary(upcoming, true),
+    peak_pollution_window: findWindowSummary(upcoming, false),
+    data_notes: [
+      "Current and hourly values come from Open-Meteo's regional/CAMS atmospheric model (not a street-level regulatory monitor).",
+      "Pollutant concentrations (μg/m³) are reported separately from AQI indices (US EPA AQI 0–500 and European EAQI).",
+      "Timestamps <= current observation time reflect past/current model hours; future timestamps are explicitly marked as forecasts.",
+    ],
+  };
+}
+
+/** Fetch live Open-Meteo air quality observations and hourly forecasts without mock fallback. */
 export async function fetchLiveAirQuality(location: LocationInfo): Promise<AirQualitySnapshot> {
   const params = new URLSearchParams({
     latitude: location.latitude.toFixed(4),
@@ -295,28 +320,16 @@ export async function fetchLiveAirQuality(location: LocationInfo): Promise<AirQu
     });
   } catch (err) {
     if (err instanceof Error && err.name === "TimeoutError") {
-      throw new UpstreamEnvironmentalError(
-        "Environmental data provider timed out while retrieving live air quality readings.",
-        504,
-      );
+      throw new UpstreamEnvironmentalError("Environmental data provider timed out while retrieving live air quality readings.", 504);
     }
-    throw new UpstreamEnvironmentalError(
-      "Unable to reach the live environmental data service. Please retry shortly.",
-      502,
-    );
+    throw new UpstreamEnvironmentalError("Unable to reach the live environmental data service. Please retry shortly.", 502);
   }
 
   if (response.status === 429) {
-    throw new UpstreamEnvironmentalError(
-      "Environmental data provider rate limit reached. Please wait a moment and retry.",
-      429,
-    );
+    throw new UpstreamEnvironmentalError("Environmental data provider rate limit reached. Please wait a moment and retry.", 429);
   }
   if (!response.ok) {
-    throw new UpstreamEnvironmentalError(
-      `Environmental data provider returned HTTP ${response.status}.`,
-      502,
-    );
+    throw new UpstreamEnvironmentalError(`Environmental data provider returned HTTP ${response.status}.`, 502);
   }
 
   let rawJson: unknown;
@@ -331,77 +344,10 @@ export async function fetchLiveAirQuality(location: LocationInfo): Promise<AirQu
     throw new UpstreamEnvironmentalError("Received malformed data from the environmental provider.", 502);
   }
 
-  const payload = parsed.data;
-  const current = payload.current;
-  const units = payload.current_units;
-
-  const pollutants: PollutantReading[] = (Object.keys(POLLUTANT_META) as Array<PollutantReading["code"]>).map(
-    (code) => {
-      const meta = POLLUTANT_META[code];
-      const rawVal = current[meta.apiKey];
-      const numVal = typeof rawVal === "number" ? Math.round(rawVal * 10) / 10 : null;
-      const unit = units[String(meta.apiKey)] ?? "μg/m³";
-      return {
-        code,
-        name: meta.name,
-        value: numVal,
-        unit,
-        status: numVal !== null ? "available" : "unavailable",
-        who_24h_guideline: meta.who,
-        cpcb_24h_standard: meta.cpcb,
-        exceeds_who_guideline: numVal !== null ? numVal > meta.who : null,
-        exceeds_cpcb_standard: numVal !== null ? numVal > meta.cpcb : null,
-      };
-    },
-  );
-
-  const usAqi = classifyUsAqi(current.us_aqi);
-  const eaqi = classifyEuropeanAqi(current.european_aqi);
-  const primaryAqi = usAqi.status === "available" ? usAqi : eaqi;
-  const secondaryAqi = primaryAqi.standard === "US EPA AQI" ? eaqi : null;
-
-  const hourly = payload.hourly;
-  const allHourly: HourlyPoint[] = hourly.time.map((ts, idx) => ({
-    timestamp: ts,
-    hour_label: formatHourLabel(ts),
-    is_forecast: ts > current.time,
-    pm2_5: hourly.pm2_5[idx] ?? null,
-    pm10: hourly.pm10[idx] ?? null,
-    no2: hourly.nitrogen_dioxide[idx] ?? null,
-    o3: hourly.ozone[idx] ?? null,
-    us_aqi: hourly.us_aqi[idx] !== null && hourly.us_aqi[idx] !== undefined ? Math.round(hourly.us_aqi[idx] as number) : null,
-    european_aqi: hourly.european_aqi[idx] !== null && hourly.european_aqi[idx] !== undefined ? Math.round(hourly.european_aqi[idx] as number) : null,
-  }));
-
-  const pastOrCurrent = allHourly.filter((p) => !p.is_forecast).slice(-12);
-  const upcoming = allHourly.filter((p) => p.is_forecast).slice(0, 36);
-
-  return {
-    location,
-    source: {
-      provider_name: "Open-Meteo Air Quality API",
-      model_or_network: "CAMS Global & Regional Atmospheric Composition Model",
-      observation_type: "modelled_hourly_current",
-      fetched_at_utc: new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00"),
-      observation_time_local: current.time,
-      timezone: payload.timezone,
-      documentation_url: "https://open-meteo.com/en/docs/air-quality-api",
-    },
-    primary_aqi: primaryAqi,
-    secondary_aqi: secondaryAqi,
-    pollutants,
-    hourly_trend: [...pastOrCurrent, ...upcoming],
-    daily_forecasts: summarizeDailyForecasts(allHourly),
-    cleanest_upcoming_window: findWindowSummary(upcoming, true),
-    peak_pollution_window: findWindowSummary(upcoming, false),
-    data_notes: [
-      "Current and hourly values come from Open-Meteo's regional/CAMS atmospheric model (not a street-level regulatory monitor).",
-      "Pollutant concentrations (μg/m³) are reported separately from AQI indices (US EPA AQI 0–500 and European EAQI).",
-      "Timestamps <= current observation time reflect past/current model hours; future timestamps are explicitly marked as forecasts.",
-    ],
-  };
+  return transformOpenMeteoPayload(parsed.data, location);
 }
 
+/** Search Indian localities via Open-Meteo Geocoding API merged with curated city presets. */
 export async function searchIndianLocalities(query: string): Promise<LocationSearchResponse> {
   const cleaned = query.trim();
   if (cleaned.length < 2) {

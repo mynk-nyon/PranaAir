@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { UserCheck, X } from "lucide-react";
+import { HouseholdProfileFields } from "@/components/HouseholdProfileFields";
 import { usePranaAir } from "@/hooks/usePranaAir";
-import { COMMUTE_LABELS, PROFILE_LABELS } from "@/lib/aqiStyles";
-import type { CommuteMethod, HouseholdProfile, OutdoorFrequency, ProfileType } from "@/types/prana";
+import type { HouseholdProfile } from "@/types/prana";
 
 function ProfileOnboardingForm({
   initialProfile,
@@ -24,128 +24,7 @@ function ProfileOnboardingForm({
 
   return (
     <form onSubmit={handleSave} className="mt-5 space-y-4">
-      <div>
-        <label htmlFor="modal-profile-type" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-          Household / Lifestyle Profile
-        </label>
-        <select
-          id="modal-profile-type"
-          value={draft.profile_type}
-          onChange={(e) => setDraft({ ...draft, profile_type: e.target.value as ProfileType })}
-          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-        >
-          {Object.entries(PROFILE_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="modal-commute" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Typical Commute Method
-          </label>
-          <select
-            id="modal-commute"
-            value={draft.commute_method}
-            onChange={(e) => setDraft({ ...draft, commute_method: e.target.value as CommuteMethod })}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          >
-            {Object.entries(COMMUTE_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="modal-distance" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            One-Way Commute (km)
-          </label>
-          <input
-            id="modal-distance"
-            type="number"
-            min={0}
-            max={150}
-            step={0.5}
-            value={draft.commute_distance_km_one_way}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                commute_distance_km_one_way: Math.max(0, Number(e.target.value) || 0),
-              })
-            }
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="modal-schedule" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Work / School Schedule
-          </label>
-          <input
-            id="modal-schedule"
-            type="text"
-            value={draft.work_schedule}
-            onChange={(e) => setDraft({ ...draft, work_schedule: e.target.value })}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="modal-outdoor" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Outdoor Activity Frequency
-          </label>
-          <select
-            id="modal-outdoor"
-            value={draft.outdoor_frequency}
-            onChange={(e) =>
-              setDraft({ ...draft, outdoor_frequency: e.target.value as OutdoorFrequency })
-            }
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          >
-            <option value="minimal">Minimal outdoor time</option>
-            <option value="moderate">Moderate daily errands/walks</option>
-            <option value="daily_active">Daily outdoor training / active</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="modal-size" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-            Approximate Household Size
-          </label>
-          <input
-            id="modal-size"
-            type="number"
-            min={1}
-            max={20}
-            value={draft.household_size}
-            onChange={(e) =>
-              setDraft({ ...draft, household_size: Math.max(1, Number(e.target.value) || 1) })
-            }
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-        </div>
-
-        <div className="flex items-end pb-2">
-          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-800 dark:text-slate-200">
-            <input
-              type="checkbox"
-              checked={draft.has_air_purifier}
-              onChange={(e) => setDraft({ ...draft, has_air_purifier: e.target.checked })}
-              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-            />
-            HEPA Air Purifier Available at Home
-          </label>
-        </div>
-      </div>
+      <HouseholdProfileFields idPrefix="modal" value={draft} onChange={setDraft} />
 
       <div className="flex justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
         <button
@@ -168,6 +47,26 @@ function ProfileOnboardingForm({
 
 export function ProfileOnboardingModal() {
   const { profile, updateProfile, isOnboardingOpen, setOnboardingOpen } = usePranaAir();
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!isOnboardingOpen) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOnboardingOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [isOnboardingOpen, setOnboardingOpen]);
 
   if (!isOnboardingOpen) return null;
 
@@ -188,18 +87,19 @@ export function ProfileOnboardingModal() {
               <h2 id="onboarding-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Personalize Your Household Profile
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
                 Only practical routine context is used—no sensitive personal or medical data is collected.
               </p>
             </div>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={() => setOnboardingOpen(false)}
             aria-label="Close personalization dialog"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 

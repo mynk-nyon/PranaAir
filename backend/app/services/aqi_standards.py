@@ -5,86 +5,28 @@ Explicitly identifies the AQI standard (US EPA AQI or European AQI) and
 compares raw concentrations against WHO 2021 Guidelines and India CPCB NAAQS.
 """
 
+from typing import Literal
+
 from app.schemas.air_quality import AQIIndexReading, PollutantReading, SeverityLevel
 
-# WHO 2021 24-hour (or 8-hour for O3/CO) guideline values in μg/m³
-# India CPCB NAAQS 24-hour (or 8-hour for O3/CO) reference limits in μg/m³
+AQIStandard = Literal["US EPA AQI", "European AQI (EAQI)"]
+
 _POLLUTANT_METADATA: dict[str, dict[str, float | str | None]] = {
-    "pm2_5": {
-        "name": "Fine Particulate Matter (PM2.5)",
-        "who": 15.0,
-        "cpcb": 60.0,
-    },
-    "pm10": {
-        "name": "Coarse Particulate Matter (PM10)",
-        "who": 45.0,
-        "cpcb": 100.0,
-    },
-    "no2": {
-        "name": "Nitrogen Dioxide (NO₂)",
-        "who": 25.0,
-        "cpcb": 80.0,
-    },
-    "o3": {
-        "name": "Ground-Level Ozone (O₃)",
-        "who": 100.0,  # 8-hour peak season reference
-        "cpcb": 100.0,  # 8-hour standard
-    },
-    "so2": {
-        "name": "Sulphur Dioxide (SO₂)",
-        "who": 40.0,
-        "cpcb": 80.0,
-    },
-    "co": {
-        "name": "Carbon Monoxide (CO)",
-        "who": 4000.0,  # 24-hour WHO guideline (4 mg/m³ = 4000 μg/m³)
-        "cpcb": 2000.0,  # 8-hour CPCB standard (2 mg/m³ = 2000 μg/m³)
-    },
+    "pm2_5": {"name": "Fine Particulate Matter (PM2.5)", "who": 15.0, "cpcb": 60.0},
+    "pm10": {"name": "Coarse Particulate Matter (PM10)", "who": 45.0, "cpcb": 100.0},
+    "no2": {"name": "Nitrogen Dioxide (NO₂)", "who": 25.0, "cpcb": 80.0},
+    "o3": {"name": "Ground-Level Ozone (O₃)", "who": 100.0, "cpcb": 100.0},
+    "so2": {"name": "Sulphur Dioxide (SO₂)", "who": 40.0, "cpcb": 80.0},
+    "co": {"name": "Carbon Monoxide (CO)", "who": 4000.0, "cpcb": 2000.0},
 }
 
 _US_AQI_BANDS: tuple[tuple[int, str, SeverityLevel, str, str], ...] = (
-    (
-        50,
-        "Good",
-        "good",
-        "Minimal risk for most individuals; normal outdoor activity and cross-ventilation are appropriate.",
-        "emerald",
-    ),
-    (
-        100,
-        "Moderate",
-        "moderate",
-        "Acceptable air quality; unusually sensitive individuals should watch for mild respiratory irritation.",
-        "teal",
-    ),
-    (
-        150,
-        "Unhealthy for Sensitive Groups",
-        "sensitive",
-        "Children, senior citizens, and people with asthma or heart conditions should shorten vigorous outdoor exertion.",
-        "amber",
-    ),
-    (
-        200,
-        "Unhealthy",
-        "unhealthy",
-        "Everyone may experience respiratory discomfort; shift strenuous workouts indoors and prefer enclosed transit.",
-        "orange",
-    ),
-    (
-        300,
-        "Very Unhealthy",
-        "very_unhealthy",
-        "Health alert: elevated respiratory and cardiovascular risk across all groups; use N95 protection outdoors and run HEPA filtration indoors.",
-        "rose",
-    ),
-    (
-        500,
-        "Hazardous",
-        "hazardous",
-        "Severe air pollution emergency: avoid non-essential outdoor exposure, seal drafts, and run continuous indoor air purification.",
-        "purple",
-    ),
+    (50, "Good", "good", "Minimal risk for most individuals; normal outdoor activity and cross-ventilation are appropriate.", "emerald"),
+    (100, "Moderate", "moderate", "Acceptable air quality; unusually sensitive individuals should watch for mild respiratory irritation.", "teal"),
+    (150, "Unhealthy for Sensitive Groups", "sensitive", "Children, senior citizens, and people with asthma or heart conditions should shorten vigorous outdoor exertion.", "amber"),
+    (200, "Unhealthy", "unhealthy", "Everyone may experience respiratory discomfort; shift strenuous workouts indoors and prefer enclosed transit.", "orange"),
+    (300, "Very Unhealthy", "very_unhealthy", "Health alert: elevated respiratory and cardiovascular risk across all groups; use N95 protection outdoors and run HEPA filtration indoors.", "rose"),
+    (500, "Hazardous", "hazardous", "Severe air pollution emergency: avoid non-essential outdoor exposure, seal drafts, and run continuous indoor air purification.", "purple"),
 )
 
 _EAQI_BANDS: tuple[tuple[int, str, SeverityLevel, str, str], ...] = (
@@ -97,25 +39,32 @@ _EAQI_BANDS: tuple[tuple[int, str, SeverityLevel, str, str], ...] = (
 )
 
 
-def classify_us_aqi(value: int | None) -> AQIIndexReading:
-    """Classify a numeric US EPA AQI reading (0–500 scale)."""
+def _classify_from_bands(
+    value: int | None,
+    *,
+    standard: AQIStandard,
+    scale_range: str,
+    bands: tuple[tuple[int, str, SeverityLevel, str, str], ...],
+    overflow_category: str,
+) -> AQIIndexReading:
+    """Map an integer AQI score onto an explicit standard band table."""
     if value is None:
         return AQIIndexReading(
-            standard="US EPA AQI",
-            scale_range="0–500",
+            standard=standard,
+            scale_range=scale_range,
             value=None,
             category="Unavailable",
             severity_level="unknown",
-            health_implication="US EPA AQI was not returned by the upstream provider for this timestamp.",
+            health_implication=f"{standard} was not returned by the upstream provider for this timestamp.",
             color_token="slate",
             status="unavailable",
         )
 
-    for upper, category, severity, implication, color in _US_AQI_BANDS:
+    for upper, category, severity, implication, color in bands:
         if value <= upper:
             return AQIIndexReading(
-                standard="US EPA AQI",
-                scale_range="0–500",
+                standard=standard,
+                scale_range=scale_range,
                 value=value,
                 category=category,
                 severity_level=severity,
@@ -125,53 +74,36 @@ def classify_us_aqi(value: int | None) -> AQIIndexReading:
             )
 
     return AQIIndexReading(
-        standard="US EPA AQI",
-        scale_range="0–500",
+        standard=standard,
+        scale_range=scale_range,
         value=value,
-        category="Hazardous (Beyond 500)",
+        category=overflow_category,
         severity_level="hazardous",
-        health_implication=_US_AQI_BANDS[-1][3],
+        health_implication=bands[-1][3],
         color_token="purple",
         status="available",
     )
 
 
+def classify_us_aqi(value: int | None) -> AQIIndexReading:
+    """Classify a numeric US EPA AQI reading (0–500 scale)."""
+    return _classify_from_bands(
+        value,
+        standard="US EPA AQI",
+        scale_range="0–500",
+        bands=_US_AQI_BANDS,
+        overflow_category="Hazardous (Beyond 500)",
+    )
+
+
 def classify_european_aqi(value: int | None) -> AQIIndexReading:
     """Classify a numeric European AQI (EAQI) reading."""
-    if value is None:
-        return AQIIndexReading(
-            standard="European AQI (EAQI)",
-            scale_range="0–100+ (6-band scale)",
-            value=None,
-            category="Unavailable",
-            severity_level="unknown",
-            health_implication="European AQI was not returned by the upstream provider for this timestamp.",
-            color_token="slate",
-            status="unavailable",
-        )
-
-    for upper, category, severity, implication, color in _EAQI_BANDS:
-        if value <= upper:
-            return AQIIndexReading(
-                standard="European AQI (EAQI)",
-                scale_range="0–100+ (6-band scale)",
-                value=value,
-                category=category,
-                severity_level=severity,
-                health_implication=implication,
-                color_token=color,
-                status="available",
-            )
-
-    return AQIIndexReading(
+    return _classify_from_bands(
+        value,
         standard="European AQI (EAQI)",
         scale_range="0–100+ (6-band scale)",
-        value=value,
-        category="Extremely Poor",
-        severity_level="hazardous",
-        health_implication=_EAQI_BANDS[-1][3],
-        color_token="purple",
-        status="available",
+        bands=_EAQI_BANDS,
+        overflow_category="Extremely Poor",
     )
 
 

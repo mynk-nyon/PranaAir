@@ -226,8 +226,8 @@ export function AssistantView() {
             ))}
 
             {sending && (
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <Bot className="h-4 w-4 animate-pulse text-emerald-600" aria-hidden="true" />
+              <div role="status" aria-live="polite" className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <Bot className="h-4 w-4 animate-pulse motion-reduce:animate-none text-emerald-600" aria-hidden="true" />
                 <span>Ground-checking live Open-Meteo readings and generating structured guidance...</span>
               </div>
             )}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { AlertCircle, CheckCircle2, TrainFront } from "lucide-react";
 import {
   Bar,
@@ -13,9 +13,9 @@ import {
 } from "recharts";
 import { ChartContainer } from "@/components/ChartContainer";
 import { CardSkeleton, ErrorBanner } from "@/components/StateFeedback";
+import { useAsyncData } from "@/hooks/useAsyncData";
 import { usePranaAir } from "@/hooks/usePranaAir";
-import { ApiRequestError, pranaApi } from "@/lib/api";
-import type { CommuteAdvisorResponse } from "@/types/prana";
+import { pranaApi } from "@/lib/api";
 
 const EXPOSURE_BADGES: Record<string, string> = {
   low: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
@@ -37,41 +37,16 @@ export function CommuteAdvisorView() {
       ? overrideDistance.value
       : defaultProfileDistance;
 
-  const [state, setState] = useState<{
-    requestKey: string;
-    data: CommuteAdvisorResponse | null;
-    error: string | null;
-  }>({ requestKey: "", data: null, error: null });
-
   const currentKey = `${location.latitude}:${location.longitude}:${distanceKm}:${JSON.stringify(profile)}`;
+  const fetchCommute = useCallback(
+    () => pranaApi.getCommuteComparison(location, profile, distanceKm),
+    [location, profile, distanceKm],
+  );
 
-  useEffect(() => {
-    let active = true;
-    const timer = setTimeout(() => {
-      pranaApi
-        .getCommuteComparison(location, profile, distanceKm)
-        .then((res) => {
-          if (active) setState({ requestKey: currentKey, data: res, error: null });
-        })
-        .catch((err: unknown) => {
-          if (active) {
-            setState((prev) => ({
-              requestKey: currentKey,
-              data: prev.data,
-              error: err instanceof ApiRequestError ? err.message : "Failed to load commute comparison.",
-            }));
-          }
-        });
-    }, 180);
-
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [location, profile, distanceKm, currentKey]);
-
-  const loading = state.requestKey !== currentKey;
-  const { data, error } = state;
+  const { data, loading, error } = useAsyncData(currentKey, fetchCommute, {
+    debounceMs: 180,
+    fallbackError: "Failed to load commute comparison.",
+  });
 
   if (aqError) return <ErrorBanner message={aqError} onRetry={refreshAirQuality} />;
   if (loading && !data) return <CardSkeleton rows={3} />;
@@ -87,7 +62,7 @@ export function CommuteAdvisorView() {
             <TrainFront className="mt-1 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             <div>
               <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-                Smart Commute & Low-Emission Advisor — {data.city}
+                Smart Commute &amp; Low-Emission Advisor — {data.city}
               </h1>
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
                 {data.recommendation_summary}
@@ -96,7 +71,7 @@ export function CommuteAdvisorView() {
           </div>
 
           <div className="w-full shrink-0 rounded-xl border border-slate-200 bg-slate-50 p-3 md:w-64 dark:border-slate-800 dark:bg-slate-950">
-            <label htmlFor="commute-dist-slider" className="flex justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="commute-dist-slider" className="flex justify-between text-xs font-medium text-slate-700 dark:text-slate-200">
               <span>One-way commute distance</span>
               <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                 {distanceKm} km
@@ -109,6 +84,7 @@ export function CommuteAdvisorView() {
               max={60}
               step={1}
               value={distanceKm}
+              aria-valuetext={`${distanceKm} kilometers one way`}
               onChange={(e) =>
                 setOverrideDistance({
                   base: defaultProfileDistance,
@@ -126,12 +102,25 @@ export function CommuteAdvisorView() {
         </div>
       </section>
 
-      {/* Emissions Chart */}
+      {/* Emissions Chart + Screen-Reader Accessible Data Table */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-white">
           Estimated Round-Trip Tailpipe / Grid CO₂ Emissions (kg CO₂)
         </h2>
-        <ChartContainer heightClass="h-64" ariaLabel="Round-trip CO2 emissions comparison across commute modes">
+        <ChartContainer
+          heightClass="h-64"
+          ariaLabel="Round-trip CO2 emissions comparison across commute modes"
+          accessibleTable={{
+            caption: `Round-trip CO2 emissions and personal exposure across commute modes for ${distanceKm} km one-way in ${data.city}`,
+            headers: ["Mode", "Round-trip CO₂ (kg)", "CO₂ Saved vs Solo Car (kg)", "Personal Exposure"],
+            rows: data.options.map((opt) => [
+              opt.label,
+              opt.estimated_co2_kg_round_trip.toFixed(2),
+              opt.co2_savings_vs_solo_car_kg.toFixed(2),
+              opt.relative_pollution_exposure,
+            ]),
+          }}
+        >
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={data.options}
@@ -179,13 +168,13 @@ export function CommuteAdvisorView() {
 
             <div className="mt-3 flex flex-wrap gap-4 text-xs">
               <div>
-                <span className="text-slate-500 dark:text-slate-400">Round-trip CO₂: </span>
+                <span className="text-slate-600 dark:text-slate-300">Round-trip CO₂: </span>
                 <strong className="tabular-nums text-slate-900 dark:text-white">
                   {opt.estimated_co2_kg_round_trip.toFixed(2)} kg
                 </strong>
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400">Avoided vs Solo Car: </span>
+                <span className="text-slate-600 dark:text-slate-300">Avoided vs Solo Car: </span>
                 <strong className="tabular-nums text-emerald-700 dark:text-emerald-400">
                   {opt.co2_savings_vs_solo_car_kg.toFixed(2)} kg
                 </strong>
@@ -197,15 +186,15 @@ export function CommuteAdvisorView() {
             <div className="mt-3 grid grid-cols-1 gap-2 border-t border-slate-200/70 pt-2.5 text-[11px] sm:grid-cols-2 dark:border-slate-800">
               <div>
                 <p className="font-semibold text-emerald-700 dark:text-emerald-400">Advantages</p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600 dark:text-slate-400">
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600 dark:text-slate-300">
                   {opt.advantages.map((a, idx) => (
                     <li key={idx}>{a}</li>
                   ))}
                 </ul>
               </div>
               <div>
-                <p className="font-semibold text-amber-700 dark:text-amber-400">Trade-offs</p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600 dark:text-slate-400">
+                <p className="font-semibold text-amber-800 dark:text-amber-300">Trade-offs</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600 dark:text-slate-300">
                   {opt.disadvantages.map((d, idx) => (
                     <li key={idx}>{d}</li>
                   ))}
@@ -217,7 +206,7 @@ export function CommuteAdvisorView() {
       </section>
 
       {/* Calculation Assumptions */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
         <p className="font-semibold text-slate-800 dark:text-slate-200">Documented Calculation Assumptions</p>
         <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
           {data.calculation_assumptions.map((item, idx) => (

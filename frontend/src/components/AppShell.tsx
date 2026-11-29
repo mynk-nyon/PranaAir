@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Activity,
   Bot,
@@ -44,10 +44,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     activeSection,
     setActiveSection,
+    location,
     profile,
     setOnboardingOpen,
     airQuality,
     aqLoading,
+    aqError,
     refreshAirQuality,
     scenarios,
     activeScenarioId,
@@ -59,17 +61,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [mobileMenuOpen]);
+
   const severityStyle = getSeverityStyle(airQuality?.primary_aqi.severity_level ?? "unknown");
   const profileLabel = PROFILE_LABELS[profile.profile_type] ?? "General Household";
 
+  const liveAnnouncement = aqLoading
+    ? `Loading live air quality readings for ${location.city}.`
+    : aqError
+      ? `Error loading air quality for ${location.city}: ${aqError}`
+      : airQuality
+        ? `Live air quality for ${airQuality.location.city}: ${airQuality.primary_aqi.standard} ${airQuality.primary_aqi.value ?? "unavailable"}, ${airQuality.primary_aqi.category}.`
+        : "";
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-emerald-600 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
       >
         Skip to main content
       </a>
+
+      {/* Screen-reader live announcement for async location/AQI changes */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
 
       {/* Top Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95">
@@ -80,9 +104,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
+              aria-controls="primary-nav"
               className="rounded-lg border border-slate-200 p-2 text-slate-700 lg:hidden dark:border-slate-700 dark:text-slate-200"
             >
-              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {mobileMenuOpen ? <X className="h-4 w-4" aria-hidden="true" /> : <Menu className="h-4 w-4" aria-hidden="true" />}
             </button>
 
             <div className="flex items-center gap-2.5">
@@ -94,11 +119,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
                     PranaAir
                   </span>
-                  <span className="hidden rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700 sm:inline dark:bg-emerald-950 dark:text-emerald-300">
+                  <span className="hidden rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-800 sm:inline dark:bg-emerald-950 dark:text-emerald-200">
                     India Air Intelligence
                   </span>
                 </div>
-                <p className="hidden text-[11px] text-slate-500 sm:block dark:text-slate-400">
+                <p className="hidden text-[11px] text-slate-600 sm:block dark:text-slate-300">
                   Breathe Better. Live Healthier. Make Every Breath Count.
                 </p>
               </div>
@@ -111,7 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setOnboardingOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-950"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50/80 px-3 text-xs font-medium text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 dark:hover:bg-emerald-950"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{profileLabel}</span>
@@ -123,9 +148,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               disabled={aqLoading}
               aria-label="Refresh live air quality readings"
               title="Refresh live air quality readings"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:text-emerald-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:text-emerald-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
-              <RefreshCw className={`h-4 w-4 ${aqLoading ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-4 w-4 ${aqLoading ? "animate-spin motion-reduce:animate-none" : ""}`}
+                aria-hidden="true"
+              />
             </button>
 
             <button
@@ -133,9 +161,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={toggleTheme}
               aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
               title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:text-emerald-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
-              {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              {theme === "light" ? <Moon className="h-4 w-4" aria-hidden="true" /> : <Sun className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
         </div>
@@ -143,8 +171,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Evaluator One-Click Sample Scenarios Bar */}
         {scenarios.length > 0 && (
           <div className="border-t border-slate-100 bg-slate-50/80 dark:border-slate-800/80 dark:bg-slate-950/60">
-            <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto px-4 py-2 sm:px-6">
-              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <div
+              role="region"
+              aria-label="Evaluator sample scenarios"
+              className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto px-4 py-2 sm:px-6"
+            >
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                 <Sparkles className="h-3 w-3 text-teal-600 dark:text-teal-400" aria-hidden="true" />
                 Live Scenarios:
               </span>
@@ -154,12 +186,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <button
                     key={scenario.id}
                     type="button"
+                    aria-pressed={isActive}
                     onClick={() => loadScenario(scenario)}
                     title={scenario.subtitle}
                     className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
                       isActive
-                        ? "border-emerald-500 bg-emerald-600 text-white"
-                        : "border-slate-200 bg-white text-slate-700 hover:border-emerald-400 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-emerald-700"
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:border-emerald-500 hover:text-emerald-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600"
                     }`}
                   >
                     {scenario.title}
@@ -172,13 +205,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       {/* Main Workspace Grid */}
-      <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row">
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row">
         {/* Sidebar Navigation */}
-        <aside
-          aria-label="Primary navigation"
-          className={`${mobileMenuOpen ? "block" : "hidden"} w-full shrink-0 lg:block lg:w-60`}
-        >
-          <nav className="sticky top-28 space-y-1.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <aside className={`${mobileMenuOpen ? "block" : "hidden"} w-full shrink-0 lg:block lg:w-60`}>
+          <nav
+            id="primary-nav"
+            aria-label="Primary navigation"
+            className="sticky top-28 space-y-1.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+          >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
@@ -191,10 +225,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     setMobileMenuOpen(false);
                   }}
                   aria-current={isActive ? "page" : undefined}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition ${
+                  className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
                     isActive
                       ? "bg-emerald-600 text-white shadow-xs"
-                      : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                      : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -203,11 +237,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               );
             })}
 
-            {/* Live Reading Quick Status Card in Sidebar */}
+            {/* Live Reading Quick Status Card */}
             <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
               <div className={`rounded-xl border p-3 ${severityStyle.border} ${severityStyle.accentBg}`}>
-                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                  <span>{airQuality?.location.city ?? "Loading..."}</span>
+                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                  <span>{airQuality?.location.city ?? location.city}</span>
                   <span>{airQuality?.primary_aqi.standard === "US EPA AQI" ? "US AQI" : "AQI"}</span>
                 </div>
                 <div className="mt-1 flex items-baseline gap-2">
@@ -220,7 +254,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     {airQuality?.primary_aqi.category ?? (aqLoading ? "Fetching..." : "Unavailable")}
                   </span>
                 </div>
-                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                <p className="mt-1.5 text-[11px] text-slate-700 dark:text-slate-300">
                   {systemStatus?.ai.gemini_configured
                     ? `AI: Gemini (${systemStatus.ai.model_name})`
                     : "AI: Deterministic Engine Ready"}
@@ -231,10 +265,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         {/* Main Content */}
-        <main id="main-content" className="min-w-0 flex-1 space-y-6">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 space-y-6 focus:outline-none">
           {children}
         </main>
       </div>
+
+      <footer className="border-t border-slate-200 bg-white/80 py-4 text-center text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          PranaAir — Live data via Open-Meteo Air Quality &amp; Geocoding APIs • Deterministic impact math • Grounded GenAI explanations
+        </div>
+      </footer>
 
       <ProfileOnboardingModal />
     </div>

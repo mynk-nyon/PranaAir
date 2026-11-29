@@ -2,7 +2,9 @@
 
 import React from "react";
 import {
+  AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   Clock,
   CloudSun,
   Home,
@@ -81,8 +83,14 @@ export function OverviewView() {
                     {airQuality.primary_aqi.value ?? "N/A"}
                   </span>
                   <span
-                    className={`rounded-full px-3 py-1 text-xs font-semibold ${style.badgeBg} ${style.badgeText}`}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${style.badgeBg} ${style.badgeText}`}
                   >
+                    {airQuality.primary_aqi.severity_level === "good" ||
+                    airQuality.primary_aqi.severity_level === "moderate" ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
                     {airQuality.primary_aqi.category}
                   </span>
                 </div>

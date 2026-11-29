@@ -145,6 +145,7 @@ export function SustainabilityView() {
                 max={max}
                 step={step}
                 value={sustainabilityInput[field]}
+                aria-valuetext={`${sustainabilityInput[field]}`}
                 onChange={(e) => updateField(field, Number(e.target.value))}
                 className="mt-1.5 w-full accent-emerald-600"
               />
@@ -158,7 +159,15 @@ export function SustainabilityView() {
             Weekly CO₂ Avoided by Action (kg CO₂ / week)
           </h2>
 
-          <ChartContainer heightClass="h-56" ariaLabel="Weekly CO2 avoided breakdown bar chart">
+          <ChartContainer
+            heightClass="h-56"
+            ariaLabel="Weekly CO2 avoided breakdown bar chart"
+            accessibleTable={{
+              caption: "Weekly CO2 avoided breakdown by sustainable action in kg CO2 per week",
+              headers: ["Action Category", "Weekly CO₂ Avoided (kg)"],
+              rows: chartData.map((row) => [row.label, row.kg.toFixed(2)]),
+            }}
+          >
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" opacity={0.35} />

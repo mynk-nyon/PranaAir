@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback } from "react";
 import { CalendarClock, CheckCircle2, HelpCircle, Sunrise, Sun, Sunset } from "lucide-react";
 import { CardSkeleton, ErrorBanner } from "@/components/StateFeedback";
+import { useAsyncData } from "@/hooks/useAsyncData";
 import { usePranaAir } from "@/hooks/usePranaAir";
-import { ApiRequestError, pranaApi } from "@/lib/api";
-import type { DailyActionPlanResponse } from "@/types/prana";
+import { pranaApi } from "@/lib/api";
 
 const PERIOD_ICONS = {
   morning: Sunrise,
@@ -15,42 +15,20 @@ const PERIOD_ICONS = {
 
 export function DailyPlannerView() {
   const { location, profile, airQuality, aqLoading, aqError, refreshAirQuality } = usePranaAir();
-  const [state, setState] = useState<{
-    requestKey: string;
-    plan: DailyActionPlanResponse | null;
-    error: string | null;
-  }>({ requestKey: "", plan: null, error: null });
 
   const currentKey = airQuality
     ? `${location.latitude}:${location.longitude}:${airQuality.source.fetched_at_utc}:${JSON.stringify(profile)}`
     : "";
 
-  useEffect(() => {
-    if (!airQuality || !currentKey) return;
-    let active = true;
+  const fetchPlan = useCallback(
+    () => pranaApi.getDailyPlan(location, profile, airQuality),
+    [location, profile, airQuality],
+  );
 
-    pranaApi
-      .getDailyPlan(location, profile, airQuality)
-      .then((res) => {
-        if (active) setState({ requestKey: currentKey, plan: res, error: null });
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setState((prev) => ({
-            requestKey: currentKey,
-            plan: prev.plan,
-            error: err instanceof ApiRequestError ? err.message : "Failed to generate daily plan.",
-          }));
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [location, profile, airQuality, currentKey]);
-
-  const loading = Boolean(currentKey && state.requestKey !== currentKey);
-  const { plan, error } = state;
+  const { data: plan, loading, error } = useAsyncData(currentKey, fetchPlan, {
+    enabled: Boolean(airQuality && currentKey),
+    fallbackError: "Failed to generate daily plan.",
+  });
 
   if ((aqLoading && !airQuality) || (loading && !plan)) return <CardSkeleton rows={3} />;
   if (aqError) return <ErrorBanner message={aqError} onRetry={refreshAirQuality} />;
@@ -67,12 +45,12 @@ export function DailyPlannerView() {
               <h1 className="text-lg font-bold text-slate-900 dark:text-white">
                 Personalized Daily Action Plan — {plan.city}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
                 Profile: {plan.profile_type} • {plan.aqi_summary}
               </p>
             </div>
           </div>
-          <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+          <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
             Grounded in {plan.source_provider}
           </span>
         </div>
@@ -96,11 +74,11 @@ export function DailyPlannerView() {
                     <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                       {block.label} ({block.time_window})
                     </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">{block.window_outlook}</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">{block.window_outlook}</p>
                   </div>
                 </div>
                 {block.estimated_pm2_5_range && (
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                     Window PM2.5: {block.estimated_pm2_5_range}
                   </span>
                 )}
@@ -123,7 +101,7 @@ export function DailyPlannerView() {
                               ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200"
                               : rec.priority === "medium"
                                 ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
-                                : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
                           }`}
                         >
                           {rec.priority} priority
@@ -135,16 +113,16 @@ export function DailyPlannerView() {
                         <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
                         <span>{rec.recommended_action}</span>
                       </p>
-                      <p className="text-xs text-slate-600 dark:text-slate-400">
-                        <strong className="text-slate-700 dark:text-slate-300">Why:</strong> {rec.reason}
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        <strong className="text-slate-800 dark:text-slate-200">Why:</strong> {rec.reason}
                       </p>
-                      <p className="text-xs text-slate-600 dark:text-slate-400">
-                        <strong className="text-slate-700 dark:text-slate-300">Expected benefit:</strong>{" "}
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        <strong className="text-slate-800 dark:text-slate-200">Expected benefit:</strong>{" "}
                         {rec.expected_benefit}
                       </p>
                     </div>
 
-                    <div className="mt-3 space-y-1 border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    <div className="mt-3 space-y-1 border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:text-slate-300">
                       <p>
                         <strong>Verified data:</strong> {rec.supporting_data}
                       </p>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from app.schemas.air_quality import AirQualitySnapshot, HourlyPoint
@@ -21,7 +22,6 @@ from app.services.sustainability_service import (
     TWO_WHEELER_CO2_KG_PER_KM,
 )
 
-# Profile sensitivity multipliers / descriptors
 _SENSITIVE_PROFILES = {"senior_citizen", "family_young_children", "working_parent"}
 _PROFILE_LABELS = {
     "daily_commuter": "Daily Commuter",
@@ -32,20 +32,29 @@ _PROFILE_LABELS = {
     "student": "Student",
     "general_household": "General Household",
 }
-
 _BUS_CO2_PER_PKM = 0.042
-_CARPOOL_CO2_PER_PKM = CAR_CO2_KG_PER_KM / 2.5  # Assumes 2.5 occupants average
+_CARPOOL_CO2_PER_PKM = CAR_CO2_KG_PER_KM / 2.5
+
+
+@dataclass(frozen=True)
+class _PlanContext:
+    city: str
+    profile_label: str
+    band: str
+    is_sensitive: bool
+    pm25_text: str
+    aqi_text: str
+    obs_time: str
+    cleanest_note: str
 
 
 def _extract_pm25_and_aqi(snapshot: AirQualitySnapshot) -> tuple[float | None, int | None]:
     pm25_item = next((p for p in snapshot.pollutants if p.code == "pm2_5"), None)
-    pm25_val = pm25_item.value if pm25_item else None
-    aqi_val = snapshot.primary_aqi.value
-    return pm25_val, aqi_val
+    return (pm25_item.value if pm25_item else None), snapshot.primary_aqi.value
 
 
 def _slice_period_pm25_range(hourly: list[HourlyPoint], start_hour: int, end_hour: int) -> str | None:
-    """Compute min–max PM2.5 across matching clock hours in the next 24h window."""
+    """Compute min–max PM2.5 across matching clock hours in the next 36h window."""
     vals: list[float] = []
     for pt in hourly[:36]:
         if "T" not in pt.timestamp or pt.pm2_5 is None:
@@ -56,9 +65,7 @@ def _slice_period_pm25_range(hourly: list[HourlyPoint], start_hour: int, end_hou
             continue
         if start_hour <= hour <= end_hour:
             vals.append(pt.pm2_5)
-    if not vals:
-        return None
-    return f"{min(vals):.1f}–{max(vals):.1f} μg/m³"
+    return f"{min(vals):.1f}–{max(vals):.1f} μg/m³" if vals else None
 
 
 def _severity_band(pm25: float | None, us_aqi: int | None) -> str:
@@ -81,53 +88,32 @@ def _severity_band(pm25: float | None, us_aqi: int | None) -> str:
     return "unknown"
 
 
-def generate_daily_action_plan(
-    snapshot: AirQualitySnapshot,
-    profile: HouseholdProfile,
-    *,
-    generation_mode: str = "deterministic_engine",
-) -> DailyActionPlanResponse:
-    """Build Morning, Afternoon, and Evening plans grounded in verified environmental readings."""
-    pm25, us_aqi = _extract_pm25_and_aqi(snapshot)
-    band = _severity_band(pm25, us_aqi)
-    is_sensitive = profile.profile_type in _SENSITIVE_PROFILES
-    profile_label = _PROFILE_LABELS.get(profile.profile_type, "Household")
-    city = snapshot.location.city
-    obs_time = snapshot.source.observation_time_local
-    pm25_text = f"{pm25:.1f} μg/m³" if pm25 is not None else "unavailable"
-    aqi_text = f"{us_aqi} ({snapshot.primary_aqi.standard})" if us_aqi is not None else "unavailable"
-    cleanest_note = snapshot.cleanest_upcoming_window or "midday afternoon hours (typically 13:00–16:00)"
-
-    morning_range = _slice_period_pm25_range(snapshot.hourly_trend, 6, 11)
-    afternoon_range = _slice_period_pm25_range(snapshot.hourly_trend, 12, 16)
-    evening_range = _slice_period_pm25_range(snapshot.hourly_trend, 17, 22)
-
-    # --- MORNING ---
-    if band in {"severe", "high"}:
-        morning_exercise_action = (
+def _build_morning_block(snapshot: AirQualitySnapshot, profile: HouseholdProfile, ctx: _PlanContext) -> TimeBlockPlan:
+    if ctx.band in {"severe", "high"}:
+        exercise_action = (
             "Move morning exercise indoors (mobility, yoga, or indoor cycling) and wear a snug N95/FFP2 respirator "
             "if outdoor travel or school drop-off is unavoidable."
         )
-        morning_exercise_reason = (
+        exercise_reason = (
             f"Cool winter morning boundary-layer inversions trap fine particulates near ground level; current readings "
-            f"show PM2.5 at {pm25_text} (AQI {aqi_text}), which elevates inhaled dose during brisk breathing."
+            f"show PM2.5 at {ctx.pm25_text} (AQI {ctx.aqi_text}), which elevates inhaled dose during brisk breathing."
         )
-        morning_vent_action = "Keep exterior windows and balcony doors closed through mid-morning."
-    elif band == "moderate":
-        morning_exercise_action = (
+        vent_action = "Keep exterior windows and balcony doors closed through mid-morning."
+    elif ctx.band == "moderate":
+        exercise_action = (
             "Keep outdoor sessions light-to-moderate away from arterial roads, or shift high-intensity runs to midday."
-            if (is_sensitive or profile.profile_type == "outdoor_athlete")
+            if (ctx.is_sensitive or profile.profile_type == "outdoor_athlete")
             else "Proceed with moderate morning activity on green/low-traffic lanes; avoid main road intersections."
         )
-        morning_exercise_reason = (
-            f"Current PM2.5 is {pm25_text} (AQI {aqi_text}); traffic-corridor spikes can push local exposure higher "
-            f"for {profile_label.lower()} routines."
+        exercise_reason = (
+            f"Current PM2.5 is {ctx.pm25_text} (AQI {ctx.aqi_text}); traffic-corridor spikes can push local exposure "
+            f"higher for {ctx.profile_label.lower()} routines."
         )
-        morning_vent_action = "Limit morning cross-ventilation to 10–15 minutes unless traffic smoke is visible."
+        vent_action = "Limit morning cross-ventilation to 10–15 minutes unless traffic smoke is visible."
     else:
-        morning_exercise_action = "Outdoor walking, jogging, or cycling is suitable; prefer parks or low-traffic streets."
-        morning_exercise_reason = f"Current PM2.5 ({pm25_text}) and AQI ({aqi_text}) indicate relatively dispersed morning air."
-        morning_vent_action = "Open cross-ventilating windows for 20–30 minutes to refresh indoor CO₂."
+        exercise_action = "Outdoor walking, jogging, or cycling is suitable; prefer parks or low-traffic streets."
+        exercise_reason = f"Current PM2.5 ({ctx.pm25_text}) and AQI ({ctx.aqi_text}) indicate relatively dispersed morning air."
+        vent_action = "Open cross-ventilating windows for 20–30 minutes to refresh indoor CO₂."
 
     commute_action = (
         f"Switch today's {profile.commute_distance_km_one_way:.0f} km one-way trip to Metro/enclosed public transit "
@@ -136,28 +122,28 @@ def generate_daily_action_plan(
         else f"Continue using enclosed/low-emission transit ({profile.commute_method.replace('_', ' ')}) and combine any return errands."
     )
 
-    morning_block = TimeBlockPlan(
+    return TimeBlockPlan(
         period="morning",
         label="Morning Routine",
         time_window="06:00 – 11:30",
         window_outlook="Highest inversion risk between sunrise and 09:30 in Indian winter conditions.",
-        estimated_pm2_5_range=morning_range,
+        estimated_pm2_5_range=_slice_period_pm25_range(snapshot.hourly_trend, 6, 11),
         recommendations=[
             ActionRecommendationItem(
                 pillar="Low-Emission Daily Routines",
                 title="Morning Activity & Respiratory Protection",
-                recommended_action=morning_exercise_action,
-                reason=morning_exercise_reason,
-                supporting_data=f"Observed {obs_time} ({snapshot.source.timezone}): PM2.5 = {pm25_text}, {snapshot.primary_aqi.standard} = {aqi_text}.",
+                recommended_action=exercise_action,
+                reason=exercise_reason,
+                supporting_data=f"Observed {ctx.obs_time} ({snapshot.source.timezone}): PM2.5 = {ctx.pm25_text}, {snapshot.primary_aqi.standard} = {ctx.aqi_text}.",
                 expected_benefit="Reduces peak morning particulate inhalation when breathing rate is elevated.",
                 limitations_or_uncertainty="Regional model estimates (Open-Meteo CAMS) may understate hyper-local roadside or construction dust peaks.",
-                priority="high" if band in {"high", "severe"} else "medium",
+                priority="high" if ctx.band in {"high", "severe"} else "medium",
             ),
             ActionRecommendationItem(
                 pillar="Low-Emission Daily Routines",
                 title="Smart Morning Commute & Trip Planning",
                 recommended_action=commute_action,
-                reason=f"Tailored for {profile_label} ({profile.work_schedule}): enclosed rail reduces both tailpipe CO₂ and personal road-corridor inhalation compared with open two-wheelers.",
+                reason=f"Tailored for {ctx.profile_label} ({profile.work_schedule}): enclosed rail reduces both tailpipe CO₂ and personal road-corridor inhalation compared with open two-wheelers.",
                 supporting_data=f"Profile commute: {profile.commute_method.replace('_', ' ')}, {profile.commute_distance_km_one_way:.1f} km one-way.",
                 expected_benefit="Cuts per-km transport CO₂ while shielding commuters from exhaust plumes at traffic signals.",
                 limitations_or_uncertainty="Actual exposure inside transit depends on station crowding and train filtration.",
@@ -166,9 +152,9 @@ def generate_daily_action_plan(
             ActionRecommendationItem(
                 pillar="Indoor Air Quality Optimization",
                 title="Morning Window & Draft Control",
-                recommended_action=morning_vent_action,
+                recommended_action=vent_action,
                 reason="Preventing cool smog-laden outdoor air from pooling indoors keeps baseline bedroom PM2.5 lower.",
-                supporting_data=f"Cleanest upcoming window: {cleanest_note}.",
+                supporting_data=f"Cleanest upcoming window: {ctx.cleanest_note}.",
                 expected_benefit="Avoids unnecessary morning infiltration spike.",
                 limitations_or_uncertainty="Older window frames still allow infiltration; wet-seal gaps where practical.",
                 priority="medium",
@@ -176,26 +162,27 @@ def generate_daily_action_plan(
         ],
     )
 
-    # --- AFTERNOON ---
-    afternoon_vent_action = (
-        f"Use the cleanest forecasted window ({cleanest_note}) for a brief 15–20 minute controlled cross-ventilation if outdoor haze visibly clears; otherwise rely on kitchen exhaust."
-        if band in {"high", "severe"}
-        else f"Open opposite-side windows for 25–30 minutes during {cleanest_note} to flush indoor CO₂ and cooking aerosols."
+
+def _build_afternoon_block(snapshot: AirQualitySnapshot, profile: HouseholdProfile, ctx: _PlanContext) -> TimeBlockPlan:
+    vent_action = (
+        f"Use the cleanest forecasted window ({ctx.cleanest_note}) for a brief 15–20 minute controlled cross-ventilation if outdoor haze visibly clears; otherwise rely on kitchen exhaust."
+        if ctx.band in {"high", "severe"}
+        else f"Open opposite-side windows for 25–30 minutes during {ctx.cleanest_note} to flush indoor CO₂ and cooking aerosols."
     )
 
-    afternoon_block = TimeBlockPlan(
+    return TimeBlockPlan(
         period="afternoon",
         label="Afternoon Window",
         time_window="12:00 – 16:30",
         window_outlook="Thermal mixing usually creates the lowest particulate concentrations of the day.",
-        estimated_pm2_5_range=afternoon_range,
+        estimated_pm2_5_range=_slice_period_pm25_range(snapshot.hourly_trend, 12, 16),
         recommendations=[
             ActionRecommendationItem(
                 pillar="Indoor Air Quality Optimization",
                 title="Strategic Midday Ventilation",
-                recommended_action=afternoon_vent_action,
+                recommended_action=vent_action,
                 reason="Daytime solar heating raises the atmospheric mixing height, diluting trapped surface pollutants.",
-                supporting_data=f"Upcoming forecast cleanest 3h window: {cleanest_note}.",
+                supporting_data=f"Upcoming forecast cleanest 3h window: {ctx.cleanest_note}.",
                 expected_benefit="Refreshes indoor oxygen/CO₂ levels with lower outdoor PM2.5 penalty than morning or night.",
                 limitations_or_uncertainty="On stagnant overcast winter days, midday dispersion improvement can remain modest.",
                 priority="medium",
@@ -216,11 +203,13 @@ def generate_daily_action_plan(
         ],
     )
 
-    # --- EVENING ---
+
+def _build_evening_block(snapshot: AirQualitySnapshot, profile: HouseholdProfile, ctx: _PlanContext) -> TimeBlockPlan:
+    evening_range = _slice_period_pm25_range(snapshot.hourly_trend, 17, 22)
     if profile.has_air_purifier:
         purifier_action = (
             "Run HEPA air purifier on Medium/High for 45–60 minutes before bedtime in occupied bedrooms, then switch to Sleep/Auto mode overnight."
-            if band in {"high", "severe"}
+            if ctx.band in {"high", "severe"}
             else "Run HEPA purifier on Auto/Eco mode in the primary bedroom during evening cooking and sleeping hours."
         )
     else:
@@ -229,7 +218,7 @@ def generate_daily_action_plan(
             "and place a damp rolled towel along major door gaps."
         )
 
-    evening_block = TimeBlockPlan(
+    return TimeBlockPlan(
         period="evening",
         label="Evening & Next-Day Prep",
         time_window="17:00 – 22:30",
@@ -241,7 +230,7 @@ def generate_daily_action_plan(
                 title="Bedroom Air Protection & Filtration",
                 recommended_action=purifier_action,
                 reason="Evening cooling traps vehicular and cooking emissions overnight, affecting 7–8 hours of sleep exposure.",
-                supporting_data=f"Air purifier available: {'Yes' if profile.has_air_purifier else 'No (low-cost containment mode)'}; Evening forecast PM2.5: {evening_range or pm25_text}.",
+                supporting_data=f"Air purifier available: {'Yes' if profile.has_air_purifier else 'No (low-cost containment mode)'}; Evening forecast PM2.5: {evening_range or ctx.pm25_text}.",
                 expected_benefit="Lowers overnight indoor fine particle concentration during prolonged sleep hours.",
                 limitations_or_uncertainty="Without an indoor PM2.5 sensor, actual indoor reduction depends on room sealing and purifier CADR.",
                 priority="high",
@@ -254,7 +243,7 @@ def generate_daily_action_plan(
                     "dhoop, or scented candles tonight, and wet-wipe dusty surfaces."
                 ),
                 reason="Indoor combustion sources can spike indoor PM2.5 above outdoor levels even with closed windows.",
-                supporting_data=f"Household profile: {profile_label} (size {profile.household_size}).",
+                supporting_data=f"Household profile: {ctx.profile_label} (size {profile.household_size}).",
                 expected_benefit="Prevents avoidable indoor PM2.5 and ultrafine particle surges.",
                 limitations_or_uncertainty="Cultural/religious practices vary; even reducing duration or ventilating the specific room helps.",
                 priority="high",
@@ -266,7 +255,7 @@ def generate_daily_action_plan(
                     "Pack N95 masks, recharge transit smartcard, and confirm carpool/metro timing tonight so tomorrow's rush doesn't force a solo vehicle trip."
                 ),
                 reason="Pre-commute preparation is the single strongest predictor of sticking to Metro or carpooling on busy mornings.",
-                supporting_data=f"City: {city}; Peak window outlook: {snapshot.peak_pollution_window or 'early morning & late evening'}.",
+                supporting_data=f"City: {ctx.city}; Peak window outlook: {snapshot.peak_pollution_window or 'early morning & late evening'}.",
                 expected_benefit="Sustains weekly CO₂ and fuel savings without morning stress.",
                 limitations_or_uncertainty="Last-mile transit availability varies by neighbourhood.",
                 priority="low",
@@ -274,139 +263,133 @@ def generate_daily_action_plan(
         ],
     )
 
+
+def generate_daily_action_plan(
+    snapshot: AirQualitySnapshot,
+    profile: HouseholdProfile,
+    *,
+    generation_mode: str = "deterministic_engine",
+) -> DailyActionPlanResponse:
+    """Build Morning, Afternoon, and Evening plans grounded in verified environmental readings."""
+    pm25, us_aqi = _extract_pm25_and_aqi(snapshot)
+    pm25_text = f"{pm25:.1f} μg/m³" if pm25 is not None else "unavailable"
+    aqi_text = f"{us_aqi} ({snapshot.primary_aqi.standard})" if us_aqi is not None else "unavailable"
+    profile_label = _PROFILE_LABELS.get(profile.profile_type, "Household")
+
+    ctx = _PlanContext(
+        city=snapshot.location.city,
+        profile_label=profile_label,
+        band=_severity_band(pm25, us_aqi),
+        is_sensitive=profile.profile_type in _SENSITIVE_PROFILES,
+        pm25_text=pm25_text,
+        aqi_text=aqi_text,
+        obs_time=snapshot.source.observation_time_local,
+        cleanest_note=snapshot.cleanest_upcoming_window or "midday afternoon hours (typically 13:00–16:00)",
+    )
+
     return DailyActionPlanResponse(
-        city=city,
+        city=ctx.city,
         profile_type=profile_label,
         generated_at_utc=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         aqi_summary=f"{snapshot.primary_aqi.standard}: {aqi_text} ({snapshot.primary_aqi.category}) • PM2.5: {pm25_text}",
         source_provider=snapshot.source.provider_name,
-        time_blocks=[morning_block, afternoon_block, evening_block],
+        time_blocks=[
+            _build_morning_block(snapshot, profile, ctx),
+            _build_afternoon_block(snapshot, profile, ctx),
+            _build_evening_block(snapshot, profile, ctx),
+        ],
         generation_mode=generation_mode,  # type: ignore[arg-type]
     )
 
 
+def _compute_commute_options(
+    round_trip_km: float,
+    solo_car_co2: float,
+    severe_smog: bool,
+    walk_viable: bool,
+) -> tuple[str, str, list[CommuteComparisonOption]]:
+    """Build scored commute mode comparisons separating CO2 emissions from inhalation exposure."""
+    raw_options = [
+        ("remote_hybrid", "Remote Work / Shift Timing", 0.0, "low",
+         "Eliminates road-corridor travel entirely during peak rush hours.",
+         ["Zero commute tailpipe emissions", "Avoids peak traffic exposure"],
+         ["Only feasible for desk-based roles or flexible days"], 90 if severe_smog else 75),
+        ("metro_rail", "Urban Metro Rail (+ Short Last Mile)", round(round_trip_km * METRO_CO2_KG_PER_PKM, 2),
+         "low" if not severe_smog else "moderate",
+         "Enclosed / underground stations and AC coaches buffer riders from direct tailpipe exhaust compared with open roads.",
+         ["~84% lower CO₂/km than solo petrol car", "Predictable travel time, lower roadside exhaust inhalation"],
+         ["Requires first/last-mile connection; wear N95 during outdoor walk in smog"], 96),
+        ("public_bus", "AC / Electric Public Bus", round(round_trip_km * _BUS_CO2_PER_PKM, 2),
+         "moderate" if not severe_smog else "elevated",
+         "High passenger occupancy lowers emissions per person; non-AC buses experience open-window road dust.",
+         ["~75% lower CO₂/km than solo car", "Affordable and widely connected"],
+         ["Road congestion delays; non-AC buses expose riders to roadside PM"], 82),
+        ("carpool", "Carpool / Shared Cab (2–3 Riders)", round(round_trip_km * _CARPOOL_CO2_PER_PKM, 2), "moderate",
+         "Cabin recirculation mode filters coarse dust; splits fuel and emissions across riders.",
+         ["60% lower per-person CO₂ than solo driving", "Enclosed cabin shields against dust"],
+         ["Still contributes to road congestion; requires schedule coordination"], 78),
+        ("walk_cycle", "Walking or Cycling", 0.0, "moderate" if not severe_smog else "high",
+         "Zero tailpipe emissions, but increased breathing rate (2–4x rest) elevates inhaled PM2.5 dose when outdoor air is unhealthy.",
+         ["Zero fuel cost and zero emissions", "Great cardiovascular benefit on clean days"],
+         ["High personal PM2.5 inhalation dose during severe smog or next to heavy diesel traffic" if severe_smog else "Not practical beyond ~4–5 km in heavy rain or heat"],
+         88 if walk_viable else 35),
+        ("solo_two_wheeler", "Solo Two-Wheeler", round(round_trip_km * TWO_WHEELER_CO2_KG_PER_KM, 2), "high",
+         "Lowest motorized fuel burn, yet riders sit directly in exhaust wakes with zero cabin barrier.",
+         ["Lower CO₂ and fuel than a solo car", "Fast through congestion"],
+         ["Highest direct roadside PM2.5 & NO₂ inhalation exposure; N95 under helmet essential"], 45),
+        ("solo_car", "Solo Petrol Car", solo_car_co2, "moderate",
+         "Cabin AC recirculation reduces personal particle intake vs open riders, but generates highest per-person tailpipe CO₂ and urban congestion.",
+         ["Door-to-door shelter with cabin AC recirculation"],
+         ["Highest per-person CO₂ and fuel cost; worsens urban NO₂/PM congestion"], 40),
+    ]
+
+    best = max(raw_options, key=lambda o: o[7])
+    options = [
+        CommuteComparisonOption(
+            mode=mode,
+            label=label,
+            estimated_co2_kg_round_trip=co2,
+            co2_savings_vs_solo_car_kg=round(max(0.0, solo_car_co2 - co2), 2),
+            relative_pollution_exposure=exposure,  # type: ignore[arg-type]
+            exposure_rationale=rationale,
+            advantages=adv,
+            disadvantages=dis,
+            is_recommended=(mode == best[0]),
+        )
+        for mode, label, co2, exposure, rationale, adv, dis, _ in raw_options
+    ]
+    return best[0], best[1], options
+
+
 def generate_commute_comparison(
     snapshot: AirQualitySnapshot,
-    profile: HouseholdProfile,
+    profile: HouseholdProfile,  # kept in signature for API/caller symmetry
     one_way_distance_km: float,
 ) -> CommuteAdvisorResponse:
     """Compare commute modes, separating tailpipe emissions from personal inhalation exposure."""
+    del profile
     pm25, us_aqi = _extract_pm25_and_aqi(snapshot)
     band = _severity_band(pm25, us_aqi)
     round_trip_km = one_way_distance_km * 2.0
     solo_car_co2 = round(round_trip_km * CAR_CO2_KG_PER_KM, 2)
-
     severe_smog = band in {"high", "severe"}
     walk_viable = one_way_distance_km <= 4.0 and not severe_smog
 
-    raw_options = [
-        {
-            "mode": "remote_hybrid",
-            "label": "Remote Work / Shift Timing",
-            "co2": 0.0,
-            "exposure": "low",
-            "rationale": "Eliminates road-corridor travel entirely during peak rush hours.",
-            "adv": ["Zero commute tailpipe emissions", "Avoids peak traffic exposure"],
-            "dis": ["Only feasible for desk-based roles or flexible days"],
-            "score": 90 if severe_smog else 75,
-        },
-        {
-            "mode": "metro_rail",
-            "label": "Urban Metro Rail (+ Short Last Mile)",
-            "co2": round(round_trip_km * METRO_CO2_KG_PER_PKM, 2),
-            "exposure": "low" if not severe_smog else "moderate",
-            "rationale": "Enclosed / underground stations and AC coaches buffer riders from direct tailpipe exhaust compared with open roads.",
-            "adv": ["~84% lower CO₂/km than solo petrol car", "Predictable travel time, lower roadside exhaust inhalation"],
-            "dis": ["Requires first/last-mile connection; wear N95 during outdoor walk in smog"],
-            "score": 96,
-        },
-        {
-            "mode": "public_bus",
-            "label": "AC / Electric Public Bus",
-            "co2": round(round_trip_km * _BUS_CO2_PER_PKM, 2),
-            "exposure": "moderate" if not severe_smog else "elevated",
-            "rationale": "High passenger occupancy lowers emissions per person; non-AC buses experience open-window road dust.",
-            "adv": ["~75% lower CO₂/km than solo car", "Affordable and widely connected"],
-            "dis": ["Road congestion delays; non-AC buses expose riders to roadside PM"],
-            "score": 82,
-        },
-        {
-            "mode": "carpool",
-            "label": "Carpool / Shared Cab (2–3 Riders)",
-            "co2": round(round_trip_km * _CARPOOL_CO2_PER_PKM, 2),
-            "exposure": "moderate",
-            "rationale": "Cabin recirculation mode filters coarse dust; splits fuel and emissions across riders.",
-            "adv": ["60% lower per-person CO₂ than solo driving", "Enclosed cabin shields against dust"],
-            "dis": ["Still contributes to road congestion; requires schedule coordination"],
-            "score": 78,
-        },
-        {
-            "mode": "walk_cycle",
-            "label": "Walking or Cycling",
-            "co2": 0.0,
-            "exposure": "moderate" if not severe_smog else "high",
-            "rationale": (
-                "Zero tailpipe emissions, but increased breathing rate (2–4x rest) elevates inhaled PM2.5 dose when outdoor air is unhealthy."
-            ),
-            "adv": ["Zero fuel cost and zero emissions", "Great cardiovascular benefit on clean days"],
-            "dis": [
-                "High personal PM2.5 inhalation dose during severe smog or next to heavy diesel traffic"
-                if severe_smog
-                else "Not practical beyond ~4–5 km in heavy rain or heat"
-            ],
-            "score": 88 if walk_viable else 35,
-        },
-        {
-            "mode": "solo_two_wheeler",
-            "label": "Solo Two-Wheeler",
-            "co2": round(round_trip_km * TWO_WHEELER_CO2_KG_PER_KM, 2),
-            "exposure": "high",
-            "rationale": "Lowest motorized fuel burn, yet riders sit directly in exhaust wakes with zero cabin barrier.",
-            "adv": ["Lower CO₂ and fuel than a solo car", "Fast through congestion"],
-            "dis": ["Highest direct roadside PM2.5 & NO₂ inhalation exposure; N95 under helmet essential"],
-            "score": 45,
-        },
-        {
-            "mode": "solo_car",
-            "label": "Solo Petrol Car",
-            "co2": solo_car_co2,
-            "exposure": "moderate",
-            "rationale": "Cabin AC recirculation reduces personal particle intake vs open riders, but generates highest per-person tailpipe CO₂ and urban congestion.",
-            "adv": ["Door-to-door shelter with cabin AC recirculation"],
-            "dis": ["Highest per-person CO₂ and fuel cost; worsens urban NO₂/PM congestion"],
-            "score": 40,
-        },
-    ]
-
-    best = max(raw_options, key=lambda o: o["score"])
-    options = [
-        CommuteComparisonOption(
-            mode=str(o["mode"]),
-            label=str(o["label"]),
-            estimated_co2_kg_round_trip=float(o["co2"]),
-            co2_savings_vs_solo_car_kg=round(max(0.0, solo_car_co2 - float(o["co2"])), 2),
-            relative_pollution_exposure=o["exposure"],  # type: ignore[arg-type]
-            exposure_rationale=str(o["rationale"]),
-            advantages=list(o["adv"]),
-            disadvantages=list(o["dis"]),
-            is_recommended=(o["mode"] == best["mode"]),
-        )
-        for o in raw_options
-    ]
-
-    pm25_str = f"{pm25:.1f} μg/m³" if pm25 is not None else "unavailable"
-    rec_summary = (
-        f"For a {one_way_distance_km:.1f} km one-way commute in {snapshot.location.city} (current PM2.5: {pm25_str}), "
-        f"{best['label']} offers the strongest balance of low emissions and controlled personal exposure."
+    best_mode, best_label, options = _compute_commute_options(
+        round_trip_km, solo_car_co2, severe_smog, walk_viable
     )
+    pm25_str = f"{pm25:.1f} μg/m³" if pm25 is not None else "unavailable"
 
     return CommuteAdvisorResponse(
         city=snapshot.location.city,
         one_way_distance_km=one_way_distance_km,
         current_pm2_5=pm25,
         current_us_aqi=us_aqi,
-        recommended_mode=str(best["mode"]),
-        recommendation_summary=rec_summary,
+        recommended_mode=best_mode,
+        recommendation_summary=(
+            f"For a {one_way_distance_km:.1f} km one-way commute in {snapshot.location.city} (current PM2.5: {pm25_str}), "
+            f"{best_label} offers the strongest balance of low emissions and controlled personal exposure."
+        ),
         emissions_vs_exposure_note=(
             "Important distinction: Tailpipe emissions (kg CO₂ emitted to the atmosphere) are separate from personal "
             "pollution exposure (PM2.5/NO₂ you inhale). For example, cycling emits 0 kg CO₂, yet in severe smog it causes "

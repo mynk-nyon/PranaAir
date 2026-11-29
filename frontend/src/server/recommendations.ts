@@ -13,15 +13,26 @@ const SENSITIVE_PROFILES = new Set(["senior_citizen", "family_young_children", "
 const BUS_CO2_PER_PKM = 0.042;
 const CARPOOL_CO2_PER_PKM = SUSTAINABILITY_CONSTANTS.CAR_CO2_KG_PER_KM / 2.5;
 
-function extractPm25AndAqi(snapshot: AirQualitySnapshot): { pm25: number | null; usAqi: number | null } {
-  const pm25Item = snapshot.pollutants.find((p) => p.code === "pm2_5");
-  return {
-    pm25: pm25Item?.value ?? null,
-    usAqi: snapshot.primary_aqi.value,
-  };
+type TimeBlock = DailyActionPlanResponse["time_blocks"][number];
+type SeverityBand = "low" | "moderate" | "high" | "severe" | "unknown";
+
+interface PlanContext {
+  city: string;
+  profileLabel: string;
+  band: SeverityBand;
+  isSensitive: boolean;
+  pm25Text: string;
+  aqiText: string;
+  obsTime: string;
+  cleanestNote: string;
 }
 
-function severityBand(pm25: number | null, usAqi: number | null): "low" | "moderate" | "high" | "severe" | "unknown" {
+function extractPm25AndAqi(snapshot: AirQualitySnapshot): { pm25: number | null; usAqi: number | null } {
+  const pm25Item = snapshot.pollutants.find((p) => p.code === "pm2_5");
+  return { pm25: pm25Item?.value ?? null, usAqi: snapshot.primary_aqi.value };
+}
+
+function severityBand(pm25: number | null, usAqi: number | null): SeverityBand {
   if (usAqi !== null) {
     if (usAqi <= 100) return "low";
     if (usAqi <= 150) return "moderate";
@@ -42,48 +53,28 @@ function slicePeriodPm25Range(hourly: HourlyPoint[], startHour: number, endHour:
   for (const pt of hourly.slice(0, 36)) {
     if (!pt.timestamp.includes("T") || pt.pm2_5 === null) continue;
     const hour = Number.parseInt(pt.timestamp.split("T")[1].slice(0, 2), 10);
-    if (!Number.isNaN(hour) && hour >= startHour && hour <= endHour) {
-      vals.push(pt.pm2_5);
-    }
+    if (!Number.isNaN(hour) && hour >= startHour && hour <= endHour) vals.push(pt.pm2_5);
   }
-  if (vals.length === 0) return null;
-  return `${Math.min(...vals).toFixed(1)}–${Math.max(...vals).toFixed(1)} μg/m³`;
+  return vals.length ? `${Math.min(...vals).toFixed(1)}–${Math.max(...vals).toFixed(1)} μg/m³` : null;
 }
 
-export function buildDailyActionPlan(
-  snapshot: AirQualitySnapshot,
-  profile: HouseholdProfile,
-): DailyActionPlanResponse {
-  const { pm25, usAqi } = extractPm25AndAqi(snapshot);
-  const band = severityBand(pm25, usAqi);
-  const isSensitive = SENSITIVE_PROFILES.has(profile.profile_type);
-  const profileLabel = PROFILE_LABELS[profile.profile_type] ?? "Household";
-  const city = snapshot.location.city;
-  const obsTime = snapshot.source.observation_time_local;
-  const pm25Text = pm25 !== null ? `${pm25.toFixed(1)} μg/m³` : "unavailable";
-  const aqiText = usAqi !== null ? `${usAqi} (${snapshot.primary_aqi.standard})` : "unavailable";
-  const cleanestNote = snapshot.cleanest_upcoming_window || "midday afternoon hours (typically 13:00–16:00)";
+function buildMorningBlock(snapshot: AirQualitySnapshot, profile: HouseholdProfile, ctx: PlanContext): TimeBlock {
+  let exerciseAction = "Outdoor walking, jogging, or cycling is suitable; prefer parks or low-traffic streets.";
+  let exerciseReason = `Current PM2.5 (${ctx.pm25Text}) and AQI (${ctx.aqiText}) indicate relatively dispersed morning air.`;
+  let ventAction = "Open cross-ventilating windows for 20–30 minutes to refresh indoor CO₂.";
 
-  const morningRange = slicePeriodPm25Range(snapshot.hourly_trend, 6, 11);
-  const afternoonRange = slicePeriodPm25Range(snapshot.hourly_trend, 12, 16);
-  const eveningRange = slicePeriodPm25Range(snapshot.hourly_trend, 17, 22);
-
-  let morningExerciseAction = "Outdoor walking, jogging, or cycling is suitable; prefer parks or low-traffic streets.";
-  let morningExerciseReason = `Current PM2.5 (${pm25Text}) and AQI (${aqiText}) indicate relatively dispersed morning air.`;
-  let morningVentAction = "Open cross-ventilating windows for 20–30 minutes to refresh indoor CO₂.";
-
-  if (band === "high" || band === "severe") {
-    morningExerciseAction =
+  if (ctx.band === "high" || ctx.band === "severe") {
+    exerciseAction =
       "Move morning exercise indoors (mobility, yoga, or indoor cycling) and wear a snug N95/FFP2 respirator if outdoor travel or school drop-off is unavoidable.";
-    morningExerciseReason = `Cool winter morning boundary-layer inversions trap fine particulates near ground level; current readings show PM2.5 at ${pm25Text} (AQI ${aqiText}), which elevates inhaled dose during brisk breathing.`;
-    morningVentAction = "Keep exterior windows and balcony doors closed through mid-morning.";
-  } else if (band === "moderate") {
-    morningExerciseAction =
-      isSensitive || profile.profile_type === "outdoor_athlete"
+    exerciseReason = `Cool winter morning boundary-layer inversions trap fine particulates near ground level; current readings show PM2.5 at ${ctx.pm25Text} (AQI ${ctx.aqiText}), which elevates inhaled dose during brisk breathing.`;
+    ventAction = "Keep exterior windows and balcony doors closed through mid-morning.";
+  } else if (ctx.band === "moderate") {
+    exerciseAction =
+      ctx.isSensitive || profile.profile_type === "outdoor_athlete"
         ? "Keep outdoor sessions light-to-moderate away from arterial roads, or shift high-intensity runs to midday."
         : "Proceed with moderate morning activity on green/low-traffic lanes; avoid main road intersections.";
-    morningExerciseReason = `Current PM2.5 is ${pm25Text} (AQI ${aqiText}); traffic-corridor spikes can push local exposure higher for ${profileLabel.toLowerCase()} routines.`;
-    morningVentAction = "Limit morning cross-ventilation to 10–15 minutes unless traffic smoke is visible.";
+    exerciseReason = `Current PM2.5 is ${ctx.pm25Text} (AQI ${ctx.aqiText}); traffic-corridor spikes can push local exposure higher for ${ctx.profileLabel.toLowerCase()} routines.`;
+    ventAction = "Limit morning cross-ventilation to 10–15 minutes unless traffic smoke is visible.";
   }
 
   const commuteAction =
@@ -91,139 +82,173 @@ export function buildDailyActionPlan(
       ? `Switch today's ${profile.commute_distance_km_one_way.toFixed(0)} km one-way trip to Metro/enclosed public transit or batch errands into a single journey.`
       : `Continue using enclosed/low-emission transit (${profile.commute_method.replace(/_/g, " ")}) and combine any return errands.`;
 
-  const afternoonVentAction =
-    band === "high" || band === "severe"
-      ? `Use the cleanest forecasted window (${cleanestNote}) for a brief 15–20 minute controlled cross-ventilation if outdoor haze visibly clears; otherwise rely on kitchen exhaust.`
-      : `Open opposite-side windows for 25–30 minutes during ${cleanestNote} to flush indoor CO₂ and cooking aerosols.`;
+  return {
+    period: "morning",
+    label: "Morning Routine",
+    time_window: "06:00 – 11:30",
+    window_outlook: "Highest inversion risk between sunrise and 09:30 in Indian winter conditions.",
+    estimated_pm2_5_range: slicePeriodPm25Range(snapshot.hourly_trend, 6, 11),
+    recommendations: [
+      {
+        pillar: "Low-Emission Daily Routines",
+        title: "Morning Activity & Respiratory Protection",
+        recommended_action: exerciseAction,
+        reason: exerciseReason,
+        supporting_data: `Observed ${ctx.obsTime} (${snapshot.source.timezone}): PM2.5 = ${ctx.pm25Text}, ${snapshot.primary_aqi.standard} = ${ctx.aqiText}.`,
+        expected_benefit: "Reduces peak morning particulate inhalation when breathing rate is elevated.",
+        limitations_or_uncertainty: "Regional model estimates (Open-Meteo CAMS) may understate hyper-local roadside or construction dust peaks.",
+        priority: ctx.band === "high" || ctx.band === "severe" ? "high" : "medium",
+      },
+      {
+        pillar: "Low-Emission Daily Routines",
+        title: "Smart Morning Commute & Trip Planning",
+        recommended_action: commuteAction,
+        reason: `Tailored for ${ctx.profileLabel} (${profile.work_schedule}): enclosed rail reduces both tailpipe CO₂ and personal road-corridor inhalation compared with open two-wheelers.`,
+        supporting_data: `Profile commute: ${profile.commute_method.replace(/_/g, " ")}, ${profile.commute_distance_km_one_way.toFixed(1)} km one-way.`,
+        expected_benefit: "Cuts per-km transport CO₂ while shielding commuters from exhaust plumes at traffic signals.",
+        limitations_or_uncertainty: "Actual exposure inside transit depends on station crowding and train filtration.",
+        priority: "high",
+      },
+      {
+        pillar: "Indoor Air Quality Optimization",
+        title: "Morning Window & Draft Control",
+        recommended_action: ventAction,
+        reason: "Preventing cool smog-laden outdoor air from pooling indoors keeps baseline bedroom PM2.5 lower.",
+        supporting_data: `Cleanest upcoming window: ${ctx.cleanestNote}.`,
+        expected_benefit: "Avoids unnecessary morning infiltration spike.",
+        limitations_or_uncertainty: "Older window frames still allow infiltration; wet-seal gaps where practical.",
+        priority: "medium",
+      },
+    ],
+  };
+}
 
+function buildAfternoonBlock(snapshot: AirQualitySnapshot, profile: HouseholdProfile, ctx: PlanContext): TimeBlock {
+  const ventAction =
+    ctx.band === "high" || ctx.band === "severe"
+      ? `Use the cleanest forecasted window (${ctx.cleanestNote}) for a brief 15–20 minute controlled cross-ventilation if outdoor haze visibly clears; otherwise rely on kitchen exhaust.`
+      : `Open opposite-side windows for 25–30 minutes during ${ctx.cleanestNote} to flush indoor CO₂ and cooking aerosols.`;
+
+  return {
+    period: "afternoon",
+    label: "Afternoon Window",
+    time_window: "12:00 – 16:30",
+    window_outlook: "Thermal mixing usually creates the lowest particulate concentrations of the day.",
+    estimated_pm2_5_range: slicePeriodPm25Range(snapshot.hourly_trend, 12, 16),
+    recommendations: [
+      {
+        pillar: "Indoor Air Quality Optimization",
+        title: "Strategic Midday Ventilation",
+        recommended_action: ventAction,
+        reason: "Daytime solar heating raises the atmospheric mixing height, diluting trapped surface pollutants.",
+        supporting_data: `Upcoming forecast cleanest 3h window: ${ctx.cleanestNote}.`,
+        expected_benefit: "Refreshes indoor oxygen/CO₂ levels with lower outdoor PM2.5 penalty than morning or night.",
+        limitations_or_uncertainty: "On stagnant overcast winter days, midday dispersion improvement can remain modest.",
+        priority: "medium",
+      },
+      {
+        pillar: "Low-Emission Daily Routines",
+        title: "Combine Errands & Shift Outdoor Tasks",
+        recommended_action:
+          "Schedule necessary outdoor errands, elder medical visits, or light walks during midday rather than dusk, and combine grocery/pharmacy stops into one loop.",
+        reason: "Consolidating trips eliminates cold-start vehicle emissions and takes advantage of better midday dispersion.",
+        supporting_data: `Household size: ${profile.household_size}; Peak pollution forecast: ${snapshot.peak_pollution_window || "evening hours"}.`,
+        expected_benefit: "Avoids 1–2 extra short motorized trips and lowers cumulative PM2.5 exposure.",
+        limitations_or_uncertainty: "Work schedules may restrict midday flexibility; batch stops along the return commute if needed.",
+        priority: "medium",
+      },
+    ],
+  };
+}
+
+function buildEveningBlock(snapshot: AirQualitySnapshot, profile: HouseholdProfile, ctx: PlanContext): TimeBlock {
+  const eveningRange = slicePeriodPm25Range(snapshot.hourly_trend, 17, 22);
   const purifierAction = profile.has_air_purifier
-    ? band === "high" || band === "severe"
+    ? ctx.band === "high" || ctx.band === "severe"
       ? "Run HEPA air purifier on Medium/High for 45–60 minutes before bedtime in occupied bedrooms, then switch to Sleep/Auto mode overnight."
       : "Run HEPA purifier on Auto/Eco mode in the primary bedroom during evening cooking and sleeping hours."
     : "Create a low-dust 'clean room' bedroom: keep doors/windows latched after 17:30, wet-mop floors (never dry sweep), and place a damp rolled towel along major door gaps.";
 
   return {
-    city,
+    period: "evening",
+    label: "Evening & Next-Day Prep",
+    time_window: "17:00 – 22:30",
+    window_outlook: "Evening traffic peak + falling temperatures rapidly rebuild ground-level smog.",
+    estimated_pm2_5_range: eveningRange,
+    recommendations: [
+      {
+        pillar: "Indoor Air Quality Optimization",
+        title: "Bedroom Air Protection & Filtration",
+        recommended_action: purifierAction,
+        reason: "Evening cooling traps vehicular and cooking emissions overnight, affecting 7–8 hours of sleep exposure.",
+        supporting_data: `Air purifier available: ${profile.has_air_purifier ? "Yes" : "No (low-cost containment mode)"}; Evening forecast PM2.5: ${eveningRange || ctx.pm25Text}.`,
+        expected_benefit: "Lowers overnight indoor fine particle concentration during prolonged sleep hours.",
+        limitations_or_uncertainty: "Without an indoor PM2.5 sensor, actual indoor reduction depends on room sealing and purifier CADR.",
+        priority: "high",
+      },
+      {
+        pillar: "Indoor Air Quality Optimization",
+        title: "Zero-Combustion Kitchen & Home Practices",
+        recommended_action:
+          "Always run kitchen exhaust or crack only the kitchen window while frying/tadka, avoid incense sticks (agarbatti), dhoop, or scented candles tonight, and wet-wipe dusty surfaces.",
+        reason: "Indoor combustion sources can spike indoor PM2.5 above outdoor levels even with closed windows.",
+        supporting_data: `Household profile: ${ctx.profileLabel} (size ${profile.household_size}).`,
+        expected_benefit: "Prevents avoidable indoor PM2.5 and ultrafine particle surges.",
+        limitations_or_uncertainty: "Cultural/religious practices vary; even reducing duration or ventilating the specific room helps.",
+        priority: "high",
+      },
+      {
+        pillar: "Sustainable Alternatives & Impact",
+        title: "Prepare Next-Day Low-Emission Commute",
+        recommended_action:
+          "Pack N95 masks, recharge transit smartcard, and confirm carpool/metro timing tonight so tomorrow's rush doesn't force a solo vehicle trip.",
+        reason: "Pre-commute preparation is the single strongest predictor of sticking to Metro or carpooling on busy mornings.",
+        supporting_data: `City: ${ctx.city}; Peak window outlook: ${snapshot.peak_pollution_window || "early morning & late evening"}.`,
+        expected_benefit: "Sustains weekly CO₂ and fuel savings without morning stress.",
+        limitations_or_uncertainty: "Last-mile transit availability varies by neighbourhood.",
+        priority: "low",
+      },
+    ],
+  };
+}
+
+/** Generate Morning, Afternoon, and Evening action blocks grounded in live air quality. */
+export function buildDailyActionPlan(
+  snapshot: AirQualitySnapshot,
+  profile: HouseholdProfile,
+): DailyActionPlanResponse {
+  const { pm25, usAqi } = extractPm25AndAqi(snapshot);
+  const pm25Text = pm25 !== null ? `${pm25.toFixed(1)} μg/m³` : "unavailable";
+  const aqiText = usAqi !== null ? `${usAqi} (${snapshot.primary_aqi.standard})` : "unavailable";
+  const profileLabel = PROFILE_LABELS[profile.profile_type] ?? "Household";
+
+  const ctx: PlanContext = {
+    city: snapshot.location.city,
+    profileLabel,
+    band: severityBand(pm25, usAqi),
+    isSensitive: SENSITIVE_PROFILES.has(profile.profile_type),
+    pm25Text,
+    aqiText,
+    obsTime: snapshot.source.observation_time_local,
+    cleanestNote: snapshot.cleanest_upcoming_window || "midday afternoon hours (typically 13:00–16:00)",
+  };
+
+  return {
+    city: ctx.city,
     profile_type: profileLabel,
     generated_at_utc: new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00"),
     aqi_summary: `${snapshot.primary_aqi.standard}: ${aqiText} (${snapshot.primary_aqi.category}) • PM2.5: ${pm25Text}`,
     source_provider: snapshot.source.provider_name,
     generation_mode: "deterministic_engine",
     time_blocks: [
-      {
-        period: "morning",
-        label: "Morning Routine",
-        time_window: "06:00 – 11:30",
-        window_outlook: "Highest inversion risk between sunrise and 09:30 in Indian winter conditions.",
-        estimated_pm2_5_range: morningRange,
-        recommendations: [
-          {
-            pillar: "Low-Emission Daily Routines",
-            title: "Morning Activity & Respiratory Protection",
-            recommended_action: morningExerciseAction,
-            reason: morningExerciseReason,
-            supporting_data: `Observed ${obsTime} (${snapshot.source.timezone}): PM2.5 = ${pm25Text}, ${snapshot.primary_aqi.standard} = ${aqiText}.`,
-            expected_benefit: "Reduces peak morning particulate inhalation when breathing rate is elevated.",
-            limitations_or_uncertainty: "Regional model estimates (Open-Meteo CAMS) may understate hyper-local roadside or construction dust peaks.",
-            priority: band === "high" || band === "severe" ? "high" : "medium",
-          },
-          {
-            pillar: "Low-Emission Daily Routines",
-            title: "Smart Morning Commute & Trip Planning",
-            recommended_action: commuteAction,
-            reason: `Tailored for ${profileLabel} (${profile.work_schedule}): enclosed rail reduces both tailpipe CO₂ and personal road-corridor inhalation compared with open two-wheelers.`,
-            supporting_data: `Profile commute: ${profile.commute_method.replace(/_/g, " ")}, ${profile.commute_distance_km_one_way.toFixed(1)} km one-way.`,
-            expected_benefit: "Cuts per-km transport CO₂ while shielding commuters from exhaust plumes at traffic signals.",
-            limitations_or_uncertainty: "Actual exposure inside transit depends on station crowding and train filtration.",
-            priority: "high",
-          },
-          {
-            pillar: "Indoor Air Quality Optimization",
-            title: "Morning Window & Draft Control",
-            recommended_action: morningVentAction,
-            reason: "Preventing cool smog-laden outdoor air from pooling indoors keeps baseline bedroom PM2.5 lower.",
-            supporting_data: `Cleanest upcoming window: ${cleanestNote}.`,
-            expected_benefit: "Avoids unnecessary morning infiltration spike.",
-            limitations_or_uncertainty: "Older window frames still allow infiltration; wet-seal gaps where practical.",
-            priority: "medium",
-          },
-        ],
-      },
-      {
-        period: "afternoon",
-        label: "Afternoon Window",
-        time_window: "12:00 – 16:30",
-        window_outlook: "Thermal mixing usually creates the lowest particulate concentrations of the day.",
-        estimated_pm2_5_range: afternoonRange,
-        recommendations: [
-          {
-            pillar: "Indoor Air Quality Optimization",
-            title: "Strategic Midday Ventilation",
-            recommended_action: afternoonVentAction,
-            reason: "Daytime solar heating raises the atmospheric mixing height, diluting trapped surface pollutants.",
-            supporting_data: `Upcoming forecast cleanest 3h window: ${cleanestNote}.`,
-            expected_benefit: "Refreshes indoor oxygen/CO₂ levels with lower outdoor PM2.5 penalty than morning or night.",
-            limitations_or_uncertainty: "On stagnant overcast winter days, midday dispersion improvement can remain modest.",
-            priority: "medium",
-          },
-          {
-            pillar: "Low-Emission Daily Routines",
-            title: "Combine Errands & Shift Outdoor Tasks",
-            recommended_action:
-              "Schedule necessary outdoor errands, elder medical visits, or light walks during midday rather than dusk, and combine grocery/pharmacy stops into one loop.",
-            reason: "Consolidating trips eliminates cold-start vehicle emissions and takes advantage of better midday dispersion.",
-            supporting_data: `Household size: ${profile.household_size}; Peak pollution forecast: ${snapshot.peak_pollution_window || "evening hours"}.`,
-            expected_benefit: "Avoids 1–2 extra short motorized trips and lowers cumulative PM2.5 exposure.",
-            limitations_or_uncertainty: "Work schedules may restrict midday flexibility; batch stops along the return commute if needed.",
-            priority: "medium",
-          },
-        ],
-      },
-      {
-        period: "evening",
-        label: "Evening & Next-Day Prep",
-        time_window: "17:00 – 22:30",
-        window_outlook: "Evening traffic peak + falling temperatures rapidly rebuild ground-level smog.",
-        estimated_pm2_5_range: eveningRange,
-        recommendations: [
-          {
-            pillar: "Indoor Air Quality Optimization",
-            title: "Bedroom Air Protection & Filtration",
-            recommended_action: purifierAction,
-            reason: "Evening cooling traps vehicular and cooking emissions overnight, affecting 7–8 hours of sleep exposure.",
-            supporting_data: `Air purifier available: ${profile.has_air_purifier ? "Yes" : "No (low-cost containment mode)"}; Evening forecast PM2.5: ${eveningRange || pm25Text}.`,
-            expected_benefit: "Lowers overnight indoor fine particle concentration during prolonged sleep hours.",
-            limitations_or_uncertainty: "Without an indoor PM2.5 sensor, actual indoor reduction depends on room sealing and purifier CADR.",
-            priority: "high",
-          },
-          {
-            pillar: "Indoor Air Quality Optimization",
-            title: "Zero-Combustion Kitchen & Home Practices",
-            recommended_action:
-              "Always run kitchen exhaust or crack only the kitchen window while frying/tadka, avoid incense sticks (agarbatti), dhoop, or scented candles tonight, and wet-wipe dusty surfaces.",
-            reason: "Indoor combustion sources can spike indoor PM2.5 above outdoor levels even with closed windows.",
-            supporting_data: `Household profile: ${profileLabel} (size ${profile.household_size}).`,
-            expected_benefit: "Prevents avoidable indoor PM2.5 and ultrafine particle surges.",
-            limitations_or_uncertainty: "Cultural/religious practices vary; even reducing duration or ventilating the specific room helps.",
-            priority: "high",
-          },
-          {
-            pillar: "Sustainable Alternatives & Impact",
-            title: "Prepare Next-Day Low-Emission Commute",
-            recommended_action:
-              "Pack N95 masks, recharge transit smartcard, and confirm carpool/metro timing tonight so tomorrow's rush doesn't force a solo vehicle trip.",
-            reason: "Pre-commute preparation is the single strongest predictor of sticking to Metro or carpooling on busy mornings.",
-            supporting_data: `City: ${city}; Peak window outlook: ${snapshot.peak_pollution_window || "early morning & late evening"}.`,
-            expected_benefit: "Sustains weekly CO₂ and fuel savings without morning stress.",
-            limitations_or_uncertainty: "Last-mile transit availability varies by neighbourhood.",
-            priority: "low",
-          },
-        ],
-      },
+      buildMorningBlock(snapshot, profile, ctx),
+      buildAfternoonBlock(snapshot, profile, ctx),
+      buildEveningBlock(snapshot, profile, ctx),
     ],
   };
 }
 
+/** Compare urban commute modes while explicitly separating CO2 emissions from personal exposure. */
 export function buildCommuteComparison(
   snapshot: AirQualitySnapshot,
   oneWayDistanceKm: number,
@@ -344,6 +369,7 @@ export function buildCommuteComparison(
   };
 }
 
+/** Generate practical indoor air optimization guidance adapted to live outdoor pollution. */
 export function buildIndoorAirGuide(
   snapshot: AirQualitySnapshot,
   profile: HouseholdProfile,
